@@ -176,4 +176,44 @@
         '0:k'] }
   ]);
 
+  track('The board', [
+    { id: 'nut-flush', title: 'The nut flush draw', intro: 'You raised with ace-queen of hearts and one player called.',
+      styles: ['shark'], button: 0, holes: ['Ah Qh', 'Ks Jd'], board: 'Kh 7h 2c 9s 3d',
+      steps: ['0:r30', '1:c', '1:r30',
+        { q: 'Ava bets on K-7-2 with two hearts. How many cards complete your flush?', choices: ['4', '9', '13'], a: 1,
+          why: 'There are 13 hearts, and you see 4 of them, so 9 outs. It is the nut flush draw because no flush can beat one with your ace, and 3 aces may also win.', fact: { outs: 9 } },
+        { q: 'What is your chance of making the flush by the river?', choices: ['About 18%', 'About 70%', 'About 35%'], a: 2,
+          why: 'On the flop, multiply outs by 4: 9 x 4 is about 36%. The exact figure is 35.0%, and Ava asks for only 25% of the pot.', fact: { outs: 9, chance: '35.0%', price: 25 }, move: '0:c' },
+        { say: 'You call. The price was well under your chance, even before counting the aces.' }] },
+    { id: 'open-ended', title: 'The open-ended straight draw', intro: 'You called a raise with queen-jack.',
+      styles: ['shark'], button: 0, holes: ['Qc Jd', 'As Th'], board: 'Ts 9d 3c 4h 2s',
+      steps: ['0:c', '1:r30', '0:c', '1:r30',
+        { q: 'The flop is 10-9-3. Which cards make your straight?', choices: ['Kings and eights', 'Only kings', 'Aces and sevens'], a: 0,
+          why: 'You hold four in a row, Q-J-10-9, so a king or an eight completes it. That is 4 of each, or 8 outs.', fact: { outs: 8 } },
+        { q: 'What is your chance of making it by the river?', choices: ['About 16%', 'About 32%', 'About 50%'], a: 1,
+          why: 'Outs x 4 on the flop: 8 x 4 is 32%. The exact figure is 31.5%, more than the 25% this bet asks, so call.', fact: { outs: 8, chance: '31.5%', price: 25 }, move: '0:c' },
+        { say: 'With two ways to hit, this is one of the better draws to hold.' }] },
+    { id: 'paired', title: 'A paired board', intro: 'Two nines arrive on the flop.',
+      styles: ['trapper'], button: 0, holes: ['Kd Qs', 'Ac 4d'], board: '9h 9c 4s Ks 2d',
+      steps: ['0:c', '1:k', '1:k',
+        { q: 'The flop is 9-9-4. What do you have?', choices: ['Two pair of your own', 'Only the pair of nines everyone shares', 'Three nines'], a: 1,
+          why: 'The pair sits on the board, so every player has it. All you add is your king and queen as high cards.', fact: { hand: 'only the pair on the board' } },
+        '0:k', '1:k',
+        { q: 'A king comes on the turn. What do you have now?', choices: ['A full house', 'Three of a kind', 'Two pair, kings and nines'], a: 2,
+          why: 'Your king pairs, giving two pair with the nines. It is strong, but no longer safe from a nine.', fact: { hand: 'two pair, kings and nines' } },
+        { q: 'On a paired board, which single card in an opponent\'s hand beats your two pair?', choices: ['A nine', 'A four', 'A queen'], a: 0,
+          why: 'A nine makes three of a kind, which beats two pair. A paired board also makes full houses possible, so go carefully if someone raises.' },
+        '0:r15', '1:c'] },
+    { id: 'board-straight', title: 'A straight that is not the best', intro: 'You see the flop with a small pair and the board runs toward a straight.',
+      styles: ['rock'], button: 0, holes: ['4d 4h', 'Tc 9s'], board: '5d 6c 7h 8s 2c',
+      steps: ['0:c', '1:k', '1:k', '0:k', '1:k', '0:k', '1:r20',
+        { q: 'The board is 5-6-7-8-2. What do you have?', choices: ['A pair of fours', 'A straight, eight high', 'A straight, nine high'], a: 1,
+          why: 'Your four plus 5-6-7-8 is a straight. It is the lowest straight this board allows.', fact: { hand: 'a straight, eight high' } },
+        { q: 'What is the best hand anyone could hold here?', choices: ['Your straight', 'A nine for a nine-high straight', '10-9 for a ten-high straight'], a: 2,
+          why: 'With 10-9, the straight runs from six to ten. Any single nine also beats you with a nine-high straight.', fact: { nuts: 'a straight, ten high' } },
+        { q: 'The Rock bets $0.20 into $0.20. What do you do?', choices: ['Fold', 'Raise to $1.00', 'Go all-in'], a: 0,
+          why: 'A Rock rarely bets big without a big hand, and any nine beats you. Fold a straight that is only the bottom one.', move: '0:f', fact: { price: 33 } },
+        { say: 'Ben had 10-9, the best possible hand. Read the board first, then your own cards.' }] }
+  ]);
+
 })(window.PC = window.PC || {});
