@@ -157,7 +157,7 @@
     { id: 'eights', title: 'Eights against a Rock raise', intro: 'Cal is a Rock, who raises only with big hands. You hold a small pair.',
       styles: ['station', 'shark', 'rock', 'maniac', 'trapper'], button: 0, holes: ['8s 8d', '9s 4h', 'Qd 3c', 'Ah Kh', '7h 2c', 'Td 6s'], board: 'Kc 8h 4d 2s 3h',
       steps: ['3:r30', '4:f', '5:f',
-        { q: 'The Rock raised to $0.30. What do you do with 8-8?', choices: ['Fold, the Rock has it', 'Raise to $0.90', 'Call, hoping to flop a third eight'], a: 2,
+        { q: 'The Rock raised to $0.30. What do you do with two eights?', choices: ['Fold, the Rock has it', 'Raise to $0.90', 'Call, hoping to flop a third eight'], a: 2,
           why: 'This is set mining: call a small amount and hope for three of a kind, which comes about 1 time in 8. If it does, a Rock with a big pair often pays you a lot.', move: '0:c' },
         '1:f', '2:f',
         '3:r40',
