@@ -135,4 +135,45 @@
         { say: 'You bet once more and Ava calls. At the showdown your pair of kings with an ace beats Ava\'s pair of kings with a ten.' }] }
   ]);
 
+  track('Your cards', [
+    { id: 'ak-early', title: 'Ace-king first to act', intro: 'You are first to speak at a six-player table.',
+      styles: ['rock', 'shark', 'station', 'maniac', 'trapper'], button: 3, holes: ['As Kd', '9s 4h', 'Qd 3c', '8s 5d', '7h 2c', 'Td 6s'], board: '5c Jd 2h 8c 4c',
+      steps: [
+        { q: 'How strong is ace-king?', choices: ['Weak', 'Playable', 'Premium'], a: 2,
+          why: 'Two top cards make the best pair with the best kicker when they hit. Only the biggest pairs are clearly ahead of it.' },
+        { q: 'You act first. What do you do?', choices: ['Raise to $0.30', 'Call $0.10', 'Fold'], a: 0,
+          why: 'Raise, even from the earliest seat. It builds the pot while you are likely ahead and pushes out weak hands that could outdraw you.', move: '0:r30' },
+        '1:f', '2:f', '3:f', '4:f', '5:f',
+        { say: 'Everyone folds and you take the blinds. Winning a small pot without a flop is a fine result.' }] },
+    { id: 'seven-two', title: 'Seven-two on the button', intro: 'You have the best seat at the table and the worst starting hand.',
+      styles: ['station', 'shark', 'maniac', 'rock', 'trapper'], button: 0, holes: ['7c 2d', '9s 4h', 'Qd 3c', 'As Js', 'Kh 9d', 'Td 8s'], board: '5c Jd 2h 8c 4c',
+      steps: ['3:c', '4:f', '5:f',
+        { q: 'How strong is 7-2 of different suits?', choices: ['Weak', 'Playable', 'Strong'], a: 0,
+          why: 'Both cards are low, the suits differ and they are too far apart for an easy straight. It is the worst starting hand in the game.' },
+        { q: 'One player has called. You are on the button. What do you do?', choices: ['Call, the seat is good', 'Fold', 'Raise to scare them off'], a: 1,
+          why: 'A good seat cannot rescue this hand. Fold and wait; the money you do not lose counts as much as the money you win.', move: '0:f' },
+        '1:c', '2:k'] },
+    { id: 'eights', title: 'Eights against a Rock raise', intro: 'Cal is a Rock, who raises only with big hands. You hold a small pair.',
+      styles: ['station', 'shark', 'rock', 'maniac', 'trapper'], button: 0, holes: ['8s 8d', '9s 4h', 'Qd 3c', 'Ah Kh', '7h 2c', 'Td 6s'], board: 'Kc 8h 4d 2s 3h',
+      steps: ['3:r30', '4:f', '5:f',
+        { q: 'The Rock raised to $0.30. What do you do with 8-8?', choices: ['Fold, the Rock has it', 'Raise to $0.90', 'Call, hoping to flop a third eight'], a: 2,
+          why: 'This is set mining: call a small amount and hope for three of a kind, which comes about 1 time in 8. If it does, a Rock with a big pair often pays you a lot.', move: '0:c' },
+        '1:f', '2:f',
+        '3:r40',
+        { q: 'The flop brings an eight and Cal bets $0.40. What do you have?', choices: ['A set of eights', 'A pair of eights under the king', 'Two pair'], a: 0,
+          why: 'Your pair plus the eight on the board is a set. It is well hidden and beats every pair and two pair.', fact: { hand: 'a set of eights' } },
+        { q: 'How do you play it?', choices: ['Fold to the big card', 'Raise to $1.20', 'Fold, a Rock only bets the best'], a: 1,
+          why: 'You beat ace-king and aces, exactly what a Rock raises with. Raise and get paid while Cal likes the hand.', move: '0:r120', fact: { hand: 'a set of eights' } },
+        '3:c'] },
+    { id: 'jt-suited', title: 'Jack-ten suited, late', intro: 'Two players have called before you and you act late.',
+      styles: ['shark', 'rock', 'station', 'maniac', 'trapper'], button: 0, holes: ['Jh Th', '9s 4h', 'Qd 3c', 'As 5s', '7d 7c', 'Kd 6s'], board: '9h 8c 2h 3s 4d',
+      steps: ['3:c', '4:c', '5:f',
+        { q: 'Two players called. What do you do with J-10 of hearts on the button?', choices: ['Call $0.10', 'Fold', 'Go all-in'], a: 0,
+          why: 'Suited, connected cards play well cheaply against several players, where a straight or flush gets paid. You act last after the flop, so call.', move: '0:c' },
+        '1:f', '2:k', '2:k', '3:k', '4:k',
+        { q: 'The flop is 9-8-2 with two hearts. How many outs do you have to a straight or flush?', choices: ['8', '9', '15'], a: 2,
+          why: 'There are 9 hearts and 8 queens or sevens, and two of those are hearts, so 15 outs. By the river you hit 54.1% of the time.', fact: { outs: 15, chance: '54.1%' } },
+        '0:k'] }
+  ]);
+
 })(window.PC = window.PC || {});
