@@ -2,7 +2,8 @@
    Seat 0 is the player. Money is in cents; blinds are $0.05/$0.10 and every stack is $10.00.
    Steps: 'seat:move' is a scripted move (f fold, k check, c call, r60 bet or raise to 60);
    {say} is narration; {q, choices, a, why} is a decision, {move} the move made after it.
-   {fact} holds what the decision states, checked against the evaluator in tests.html. */
+   {show} turns every card up for a decision; {fact} holds what it states, checked against the
+   evaluator and outs calculator in tests.html. */
 (function (PC) {
   'use strict';
   var C = PC.cards;
@@ -89,7 +90,7 @@
         '1:k', '2:k', '0:k', '1:k', '2:k', '0:k',
         { q: 'All five cards are out. What is your best five-card hand?', choices: ['A pair of nines', 'A straight', 'A flush, ace high'], a: 2,
           why: 'Your two hearts and three on the board make a flush, ace high. It beats your pair of nines, and only your best five cards count.', fact: { hand: 'a flush, ace high' } },
-        { q: 'Ava holds K-Q and Ben holds 7-7. Who wins?', choices: ['You, with the flush', 'Ava, with a straight', 'Ben, with two sevens'], a: 0,
+        { show: true, q: 'Ava holds K-Q and Ben holds 7-7. Who wins?', choices: ['You, with the flush', 'Ava, with a straight', 'Ben, with two sevens'], a: 0,
           why: 'Ava has a straight, king high, and Ben only a pair of sevens. A flush ranks above a straight, so the pot is yours.', fact: { hand: 'a flush, ace high', winners: [0] } },
         '1:k', '2:k', '0:k'] },
     { id: 'seats', title: 'Seats, blinds and betting order', intro: 'Six players. The D marks the dealer button, and SB and BB mark the two blinds.',
@@ -111,9 +112,9 @@
         { q: 'What do you have on this flop?', choices: ['Top pair with a king kicker', 'Two pair', 'Three aces'], a: 0,
           why: 'You pair the ace on the board, the highest card there. Your king is the kicker, the side card that breaks ties between equal pairs.', fact: { hand: 'top pair, king kicker' } },
         '1:k', '2:k', '0:k', '1:k', '2:k', '0:k',
-        { q: 'Ava shows A-Q. Who is ahead between you two?', choices: ['Ava, because a queen came first', 'You, because your king beats the queen', 'Nobody, you both have aces'], a: 1,
+        { show: true, q: 'Ava shows A-Q. Who is ahead between you two?', choices: ['Ava, because a queen came first', 'You, because your king beats the queen', 'Nobody, you both have aces'], a: 1,
           why: 'You both have a pair of aces, so the next highest card decides. Your king beats Ava\'s queen.', fact: { hand: 'top pair, king kicker' } },
-        { q: 'Ben shows A-K, the same ranks as you. What happens to the pot?', choices: ['The first to bet takes it', 'Spades beat diamonds', 'You and Ben split it'], a: 2,
+        { show: true, q: 'Ben shows A-K, the same ranks as you. What happens to the pot?', choices: ['The first to bet takes it', 'Spades beat diamonds', 'You and Ben split it'], a: 2,
           why: 'Your best five cards and Ben\'s are equal, so you split the pot. Suits never rank one hand above another.', fact: { winners: [0, 2] } },
         '1:k', '2:k', '0:k'] },
     { id: 'fullhand', title: 'One hand from start to finish', intro: 'Follow one whole hand: the deal, four betting rounds and the showdown.',
@@ -231,7 +232,7 @@
           why: 'Your 19.6% chance is a little under the 25% price now. A Station will call a river bet, so the money you win when you hit makes up the gap.', move: '0:c', fact: { outs: 9, chance: '19.6%', price: 25 } },
         '1:k',
         { q: 'The river is a heart and Ava checks. What now?', choices: ['Bet $0.90', 'Check', 'Fold'], a: 0,
-          why: 'You made a flush, ace of hearts aside, that beats what a Station calls with. Bet big: this is the payment your call was for.', move: '0:r90', fact: { hand: 'a flush, king high' } },
+          why: 'You made a king-high flush, which beats what a Station calls with. Bet big: this is the payment your call was for.', move: '0:r90', fact: { hand: 'a flush, king high' } },
         '1:c'] },
     { id: 'gutshot', title: 'A gutshot against a big bet', intro: 'You have queen-jack and only one rank can make your straight.',
       styles: ['shark'], button: 0, holes: ['Qc Jd', 'As 9h'], board: '9s 8d 3c 2h 5s',
@@ -329,7 +330,7 @@
       styles: ['shark'], button: 0, holes: ['Jc Tc', '8d 8h'], board: '9c 4c 2d Kh As',
       steps: ['0:r30', '1:c', '1:k', '0:r40', '1:c', '1:k', '0:k', '1:k',
         { q: 'You missed, and the river is an ace. The Shark checks. What do you do?', choices: ['Check and give up', 'Bet $1.00', 'Fold'], a: 1,
-          why: 'You cannot win a showdown with jack high. Your raise makes an ace believable, and a Shark can fold a middle pair.', move: '0:r100', fact: { hand: 'ace high, all on the board' } },
+          why: 'Your ace-high is shared by everyone, so checking rarely wins. Your raise makes an ace believable, and a Shark can fold a middle pair.', move: '0:r100', fact: { hand: 'ace high' } },
         '1:f',
         { q: 'Same cards, but the player is a Station. What is the right river move?', choices: ['Bet $1.00 again', 'Go all-in', 'Check'], a: 2,
           why: 'A Station calls with any pair, so the bluff only loses money. The cards are the same; the player changes the answer.' }] }

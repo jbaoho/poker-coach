@@ -18,6 +18,8 @@ p { margin: 8px 0; }
 .page { max-width: 640px; margin: 0 auto; padding: 16px; }
 .menu { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0; }
 .menu button { flex: 1 1 140px; padding: 14px; }
+.lessonlist { display: flex; flex-direction: column; gap: 6px; }
+.lessonlist button { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 2px 12px; text-align: left; }
 table { width: 100%; border-collapse: collapse; }
 td { border-top: 1px solid var(--line); padding: 6px 4px; vertical-align: middle; }
 td.cards { white-space: nowrap; width: 1%; }

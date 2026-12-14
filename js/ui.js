@@ -6,6 +6,8 @@
   var settings = S.load(), stats = S.loadStats();
   var session = null, screen = 'home', timer = null, rand = Math.random;
   var REVEAL_AFTER = 15;
+  var L = PC.lesson, progress = S.loadLessons(), run = null;
+  var view = null; /* what the felt draws: the play session or a lesson run */
 
   function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
   function money(c) { return S.money(c); }
@@ -149,13 +151,14 @@
   ];
 
   function revealed(i) {
-    var t = session.table, p = t.players[i];
+    var t = view.table, p = t.players[i];
+    if (view.lesson) return t.over || view.done() || !!view.step().show;
     if (!t.over) return false;
     return p.folded ? settings.showFolded : (t.result.showdown || settings.showFolded);
   }
 
   function statusText(i) {
-    var t = session.table, p = t.players[i];
+    var t = view.table, p = t.players[i];
     if (p.out) return 'sitting out';
     if (t.over && p.won) return 'wins ' + money(p.won);
     if (p.folded) return 'folded';
@@ -166,7 +169,7 @@
   }
 
   function seatHtml(i, style) {
-    var t = session.table, p = t.players[i];
+    var t = view.table, p = t.players[i];
     var badge = (i === t.button ? '<span class="badge" title="dealer button">D</span>' : '') +
       (i === t.sbSeat && i !== t.button ? '<span class="badge" title="small blind">SB</span>' : '') +
       (i === t.bbSeat ? '<span class="badge" title="big blind">BB</span>' : '');
@@ -175,7 +178,8 @@
     }).join('');
     var cls = 'seat' + (i === 0 ? ' hero' : '') + (p.folded ? ' folded' : '') + (!t.over && t.toAct === i ? ' turn' : '');
     var tag = '';
-    if (i) {
+    if (i && view.lesson) tag = '<div class="mute">' + B.STYLES[p.style].label + '</div>';
+    else if (i) {
       var label = ctx.known(i) ? B.STYLES[p.style].label : p.tag ? B.STYLES[p.tag].label + '?' : 'Guess style';
       tag = '<button data-do="tag" data-arg="' + i + '">' + label + '</button>';
     }
@@ -188,13 +192,13 @@
   }
 
   function logText(e) {
-    var p = session.table.players[e.seat], you = e.seat === 0;
+    var p = view.table.players[e.seat], you = e.seat === 0;
     var verb = { fold: 'fold', check: 'check', call: 'call', bet: 'bet', raise: 'raise' }[e.type];
     return p.name + ' ' + verb + (you ? '' : 's') + (e.to ? ' to ' + money(e.to) : '');
   }
 
   function feltHtml() {
-    var t = session.table, n = t.players.length - 1;
+    var t = view.table, n = t.players.length - 1;
     var seats = '';
     for (var i = 1; i <= n; i++) {
       var s = SLOTS[n][i - 1].split(' ');
@@ -326,8 +330,75 @@
       }).join('') + '</table></div>';
   }
 
+  /* ---------- lessons ---------- */
+  function record(id) { return progress[id] || { picks: [], best: null }; }
+
   function lessonsHtml() {
-    return '<div class="page"><button data-do="go" data-arg="home">Home</button><h1>Lessons</h1><p>The scenario lessons are not written yet. Play a hand with the coach in the meantime.</p><button class="primary" data-do="play">Play</button></div>';
+    var done = PC.lessons.filter(function (l) { return record(l.id).best !== null; }).length;
+    return '<div class="page"><button data-do="go" data-arg="home">Home</button><h1>Lessons</h1><p class="mute">' + done + ' of ' + PC.lessons.length + ' finished. Progress is saved in this browser.</p>' +
+      L.TRACKS.map(function (name) {
+        return '<h2>' + name + '</h2><div class="lessonlist">' + PC.lessons.filter(function (l) { return l.track === name; }).map(function (l) {
+          var r = record(l.id), n = L.decisions(l).length;
+          var going = r.picks.length && r.picks.length < n ? r.picks.length + ' of ' + n + ' answered' : '';
+          var best = r.best !== null ? 'Done · best ' + r.best + ' of ' + n : '';
+          return '<button data-do="lesson" data-arg="' + l.id + '"><b>' + esc(l.title) + '</b><span class="mute">' + ([best, going].filter(Boolean).join(' · ') || 'Not started') + '</span></button>';
+        }).join('') + '</div>';
+      }).join('') + '</div>';
+  }
+
+  function saveLesson() {
+    var l = run.lesson, r = record(l.id), n = L.decisions(l).length;
+    r.picks = run.picks.slice();
+    if (r.picks.length === n) r.best = Math.max(r.best || 0, L.score(l, r.picks));
+    progress[l.id] = r;
+    S.saveLessons(progress);
+  }
+
+  function openLesson(id, again) {
+    var l = PC.lessons.filter(function (x) { return x.id === id; })[0];
+    var picks = record(id).picks;
+    clearTimeout(timer);
+    screen = 'lesson';
+    run = !again && picks.length < L.decisions(l).length ? L.resume(l, picks) : new L.Run(l);
+    lessonStep();
+    window.scrollTo(0, 0);
+  }
+
+  /* Scripted moves play on their own; narration and decisions wait for the player. */
+  function lessonStep() {
+    clearTimeout(timer);
+    render();
+    if (screen !== 'lesson' || run.done() || typeof run.step() !== 'string') return;
+    timer = setTimeout(function () { run.next(); lessonStep(); }, 500);
+  }
+
+  function lessonCoachHtml() {
+    var l = run.lesson, all = L.decisions(l), step = run.step();
+    var html = '<h3>' + l.track + '</h3><h2>' + esc(l.title) + '</h2><p class="mute">' + teach(l.intro) + '</p>';
+    if (run.done()) {
+      var i = PC.lessons.indexOf(l), after = PC.lessons[i + 1];
+      return html + '<p id="score"><b>Lesson done: ' + L.score(l, run.picks) + ' of ' + all.length + ' right.</b></p><div class="choices">' +
+        (after ? '<button class="primary" data-do="lesson" data-arg="' + after.id + '">Next: ' + esc(after.title) + '</button>' : '') +
+        '<button data-do="again">Try again</button><button data-do="go" data-arg="lessons">All lessons</button></div>';
+    }
+    if (typeof step === 'string') return html + '<p class="mute">Watch the table…</p>';
+    if (step.say) return html + '<p>' + teach(step.say) + '</p><button class="primary" data-do="onward">Continue</button>';
+    var answered = run.picked !== null;
+    html += '<h3>Decision ' + (all.indexOf(step) + 1) + ' of ' + all.length + '</h3><p>' + teach(step.q) + '</p><div class="choices">' +
+      step.choices.map(function (c, i) {
+        var cls = answered && i === step.a ? 'right' : answered && i === run.picked ? 'wrong' : '';
+        return '<button class="' + cls + '" data-do="answer" data-arg="' + i + '"' + (answered ? ' disabled' : '') + '>' + esc(c) + '</button>';
+      }).join('') + '</div>';
+    if (answered) {
+      html += '<p class="grade ' + (run.picked === step.a ? 'Good">Right' : 'Mistake">Not quite') + '</p><p>' + teach(step.why) + '</p><button class="primary" data-do="onward">Continue</button>';
+    }
+    return html;
+  }
+
+  function lessonHtml() {
+    var t = run.table;
+    return '<div class="play"><div class="tablecol"><div class="bar"><button data-do="go" data-arg="lessons">Lessons</button><span class="mute">Blinds ' + money(t.sb) + ' / ' + money(t.bb) + '</span></div>' +
+      '<div class="scroll">' + feltHtml() + '</div></div><aside class="coach" aria-label="Coach">' + lessonCoachHtml() + '</aside></div>';
   }
 
   function field(label, html) { return '<label class="field"><span>' + label + '</span>' + html + '</label>'; }
@@ -375,10 +446,12 @@
   function render() {
     var keep = {};
     ['.scroll', '.coach'].forEach(function (sel) { var el = app.querySelector(sel); if (el) keep[sel] = el.scrollTop; });
-    app.innerHTML = screen === 'play' ? playHtml() : screen === 'settings' ? settingsHtml() : screen === 'lessons' ? lessonsHtml() : homeHtml();
-    if (screen !== 'play') return;
+    view = screen === 'lesson' ? run : session;
+    app.innerHTML = screen === 'play' ? playHtml() : screen === 'lesson' ? lessonHtml() : screen === 'settings' ? settingsHtml() : screen === 'lessons' ? lessonsHtml() : homeHtml();
+    if (screen !== 'play' && screen !== 'lesson') return;
     /* a new question or review starts at the top of the coach panel */
-    var h = session.hand, now = h.done + ':' + h.at + ':' + stats.hands;
+    var h = session && session.hand;
+    var now = screen === 'lesson' ? run.lesson.id + ':' + run.i : h.done + ':' + h.at + ':' + stats.hands;
     if (now !== lastCoach) keep['.coach'] = 0;
     lastCoach = now;
     Object.keys(keep).forEach(function (sel) { var el = app.querySelector(sel); if (el) el.scrollTop = keep[sel]; });
@@ -410,6 +483,10 @@
 
   var handlers = {
     go: go,
+    lesson: function (id) { openLesson(id); },
+    again: function () { openLesson(run.lesson.id, true); },
+    answer: function (i) { run.answer(Number(i)); saveLesson(); render(); },
+    onward: function () { run.next(); lessonStep(); },
     play: function () {
       screen = 'play';
       if (!session) { session = newSession(); deal(); } else step();

@@ -94,6 +94,8 @@
     defaults: defaults, load: load, save: function (s) { write('settings', s); }, problem: problem,
     money: money, sorted: sorted, unit: unit, startingStack: startingStack, rack: rack, breakdown: breakdown,
     loadStats: function () { return Object.assign({ hands: 0, moves: 0, good: 0, net: 0 }, read('stats', {})); },
-    saveStats: function (s) { write('stats', s); }
+    saveStats: function (s) { write('stats', s); },
+    loadLessons: function () { return read('lessons', {}); },
+    saveLessons: function (s) { write('lessons', s); }
   };
 })(window.PC = window.PC || {});

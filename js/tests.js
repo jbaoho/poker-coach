@@ -187,6 +187,78 @@
     return text;
   });
 
+  /* Acceptance check 9: the plan's 24 lessons play, and what they state is true. */
+  function facts(run) {
+    var t = run.table, me = t.players[0], flop = t.board.length >= 3;
+    var toCall = !t.over && t.toAct === 0 ? t.legal().toCall : 0;
+    var outs = flop ? E.draws(me.hole, t.board).outs.length : 0;
+    return {
+      hand: E.describe(me.hole, t.board),
+      outs: outs,
+      price: toCall ? Math.round(toCall / (t.pot() + toCall) * 100) : 0,
+      chance: outs ? (E.hitChance(outs, 50 - t.board.length, 5 - t.board.length) * 100).toFixed(1) + '%' : '',
+      nuts: flop ? E.name(E.nuts(t.board).score) : ''
+    };
+  }
+  function winners(run) {
+    var t = run.table, board = C.parseAll(run.lesson.board);
+    var scores = t.players.map(function (p) { return p.folded ? -1 : E.evaluate(p.hole.concat(board)); });
+    var best = Math.max.apply(null, scores);
+    return scores.map(function (v, i) { return v === best ? i : -1; }).filter(function (i) { return i >= 0; });
+  }
+  test('there are six tracks of four lessons, each with two or more decisions', function () {
+    equal(PC.lesson.TRACKS.map(function (name) { return PC.lessons.filter(function (l) { return l.track === name; }).length; }), [4, 4, 4, 4, 4, 4]);
+    PC.lessons.forEach(function (l) {
+      var list = PC.lesson.decisions(l);
+      ok(list.length >= 2, l.id + ' has ' + list.length + ' decisions');
+      list.forEach(function (d) {
+        var sentences = d.why.split(/[.!?](?:\s|$)/).filter(Boolean).length;
+        ok(d.a >= 0 && d.a < d.choices.length, l.id + ': the answer is not one of the choices');
+        ok(sentences >= 2 && sentences <= 4, l.id + ': a reason of ' + sentences + ' sentences');
+      });
+    });
+  });
+  test('every lesson plays through its script with no card dealt twice', function () {
+    PC.lessons.forEach(function (l) {
+      var cards = C.parseAll(l.holes.join(' ') + ' ' + l.board);
+      equal(cards.filter(function (c, i) { return cards.indexOf(c) !== i; }), [], l.id);
+      var run = new PC.lesson.Run(l);
+      while (!run.done()) {
+        if (run.step().q) run.answer(run.step().a);
+        run.next();
+      }
+      equal(PC.lesson.score(l, run.picks), PC.lesson.decisions(l).length, l.id);
+    });
+  });
+  test('stated hands, outs, odds and winners match the evaluator', function () {
+    var checked = 0;
+    PC.lessons.forEach(function (l) {
+      var run = new PC.lesson.Run(l);
+      while (!run.done()) {
+        var d = run.step();
+        if (d.q) {
+          var real = facts(run), text = d.q + ' ' + d.choices.join(' ') + ' ' + d.why;
+          Object.keys(d.fact || {}).forEach(function (k) {
+            equal(d.fact[k], k === 'winners' ? winners(run) : real[k], l.id + ' ' + k);
+            checked++;
+          });
+          /* a number of outs or a percentage in the words must be one the decision declares */
+          (text.match(/\d+ outs/g) || []).forEach(function (m) { equal(parseInt(m, 10), (d.fact || {}).outs, l.id + ' says ' + m); });
+          if (d.fact && d.fact.chance) ok(d.why.indexOf(d.fact.chance) >= 0 || /About/.test(d.choices[d.a]), l.id + ' does not say its chance');
+          run.answer(d.a);
+        }
+        run.next();
+      }
+    });
+    return checked + ' facts';
+  });
+  test('a half-answered lesson resumes at the next decision', function () {
+    var l = PC.lessons.filter(function (x) { return x.id === 'draw-maniac'; })[0];
+    var run = PC.lesson.resume(l, [0, 1]);
+    while (!run.step().q) run.next();
+    equal([run.picks, run.table.street], [[0, 1], 3]);
+  });
+
   PC.tests = {
     list: tests, simulate: simulate,
     run: function (only) {
