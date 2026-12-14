@@ -249,4 +249,43 @@
           why: 'You have 8 outs, a 31.5% chance by the river, well above the 20% price. Call.', move: '0:c', fact: { outs: 8, chance: '31.5%', price: 20 } }] }
   ]);
 
+  track('Reading players', [
+    { id: 'read-rock', title: 'When the Rock bets big', intro: 'You have top pair and a Rock suddenly bets the pot on the river.',
+      styles: ['rock'], button: 0, holes: ['As Jd', 'Ks Kd'], board: 'Jh 7c 4d 2s 9h',
+      steps: ['0:r30', '1:c', '1:k', '0:r30', '1:c', '1:k', '0:k', '1:r120',
+        { q: 'The Rock bets $1.20 into $1.20. What do they most likely hold?', choices: ['A bluff', 'A hand that beats one pair of jacks', 'A small pair'], a: 1,
+          why: 'A Rock plays few hands and hardly ever bluffs. A big bet from this player means a big hand.' },
+        { q: 'You have top pair, ace kicker. What do you do?', choices: ['Fold', 'Call', 'Raise'], a: 0,
+          why: 'Top pair looks good, but it loses to everything a Rock bets this big. Folding here saves $1.20.', move: '0:f', fact: { hand: 'top pair, ace kicker', price: 33 } },
+        { say: 'Ava had a pair of kings. The bet told you before the cards did.' }] },
+    { id: 'read-maniac', title: 'Calling down a Maniac', intro: 'A Maniac bets every street. You have the middle pair.',
+      styles: ['maniac'], button: 0, holes: ['9s 8s', 'Qd Jd'], board: 'Kd 8h 3c 4s 2h',
+      steps: ['0:c', '1:k', '1:r15',
+        { q: 'Ava bets the flop. What does a Maniac\'s bet tell you?', choices: ['Ava surely has a king', 'Very little: this player bets with almost anything', 'Ava has a set'], a: 1,
+          why: 'A Maniac bets good hands, draws and nothing at all. You have middle pair, which beats much of that.', fact: { hand: 'middle pair, nine kicker' } },
+        '0:c', '1:r35', '0:c', '1:r90',
+        { q: 'Ava has now bet all three streets. What do you do with your pair of eights?', choices: ['Fold, three bets means strength', 'Raise', 'Call'], a: 2,
+          why: 'Against this style, call with a decent hand and let the bluffs keep coming. Raising only folds out the hands you beat.', move: '0:c', fact: { hand: 'middle pair, nine kicker' } },
+        { say: 'Ava had queen-jack and nothing else. Your pair wins the pot.' }] },
+    { id: 'read-station', title: 'Value betting a Station', intro: 'A Station calls with almost anything and rarely raises.',
+      styles: ['station'], button: 0, holes: ['Ad Kc', '9c 8c'], board: 'Kh 9d 5s 3c 2h',
+      steps: ['0:r30', '1:c', '1:k',
+        { q: 'You have top pair, ace kicker, and Ava checks. What do you do?', choices: ['Check to be safe', 'Bet $0.40', 'Fold'], a: 1,
+          why: 'Worse hands will call, so bet. That is a value bet, and it is how you beat a Station.', move: '0:r40', fact: { hand: 'top pair, ace kicker' } },
+        '1:c', '1:k', '0:k', '1:k',
+        { q: 'The river changes nothing and Ava checks again. What now?', choices: ['Bet $0.80', 'Check, one call was enough', 'Fold'], a: 0,
+          why: 'Ava still calls with any nine or worse king. Checking would leave money behind.', move: '0:r80', fact: { hand: 'top pair, ace kicker' } },
+        '1:c',
+        { q: 'Suppose you had missed a draw instead. Would you bluff this player?', choices: ['Yes, with a big bet', 'Yes, with a small bet', 'No, never'], a: 2,
+          why: 'A bluff needs a fold, and a Station does not fold. Save your bets for hands that are ahead.' }] },
+    { id: 'read-trapper', title: 'The Trapper check-raises', intro: 'A Trapper checks strong hands and raises later.',
+      styles: ['trapper'], button: 0, holes: ['Ah Qd', '7s 7c'], board: 'Qs 7d 3c 5h 2d',
+      steps: ['0:r30', '1:c', '1:k', '0:r30', '1:c', '1:k', '0:r60', '1:r200',
+        { q: 'Ava checked, you bet, and now Ava raises to $2.00. What do they most likely hold?', choices: ['Two pair or better', 'A missed bluff', 'A weaker queen'], a: 0,
+          why: 'A check from a Trapper is not always weak. Raising after checking on the turn is how this style springs a strong hand.' },
+        { q: 'You have top pair, ace kicker. What do you do?', choices: ['Go all-in', 'Fold', 'Call and hope'], a: 1,
+          why: 'One pair is rarely good against this raise. Fold and keep the rest of your stack.', move: '0:f', fact: { hand: 'top pair, ace kicker' } },
+        { say: 'Ava had three sevens all along.' }] }
+  ]);
+
 })(window.PC = window.PC || {});
