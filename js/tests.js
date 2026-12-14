@@ -1,0 +1,213 @@
+/* Checks from the approved plan, on tests.html. Expected values are typed by hand. */
+(function (PC) {
+  'use strict';
+  var C = PC.cards, E = PC.evaluator, S = PC.settings, B = PC.bots, T = PC.engine.Table, K = PC.coach;
+  var tests = [];
+  function test(name, fn) { tests.push({ name: name, fn: fn }); }
+  function equal(actual, expected, what) {
+    var a = JSON.stringify(actual), b = JSON.stringify(expected);
+    if (a !== b) throw new Error((what ? what + ': ' : '') + 'expected ' + b + ', got ' + a);
+  }
+  function ok(value, what) { if (!value) throw new Error(what); }
+  var h = C.parseAll;
+  function ev(s) { return E.evaluate(h(s)); }
+
+  /* Acceptance check 10: every hand rank. */
+  test('each hand rank is named', function () {
+    [['As Ks Qs Js Ts 2h 3d', 'a royal flush'], ['9h 8h 7h 6h 5h 5d 5c', 'a straight flush, nine high'],
+      ['Qs Qh Qd Qc 4s 4h 2d', 'four queens'], ['Ks Kh Kd 8c 8s 2h 3d', 'a full house, kings full of eights'],
+      ['Ad Jd 8d 5d 2d Kc Qh', 'a flush, ace high'], ['Ts 9h 8d 7c 6s 2h 2d', 'a straight, ten high'],
+      ['7s 7h 7d Kc 3s 2h 9d', 'three sevens'], ['As Ah 9d 9c 4s 4h 2d', 'two pair, aces and nines'],
+      ['Js Jh Ad 8c 3s 2h 5d', 'a pair of jacks'], ['Ah Jd 9c 6s 2h 3d 4c', 'ace high']
+    ].forEach(function (row) { equal(E.name(ev(row[0])), row[1], row[0]); });
+  });
+  test('the hand ranks beat each other in order', function () {
+    var best = ['As Ks Qs Js Ts', 'Qs Qh Qd Qc 4s', 'Ks Kh Kd 8c 8s', 'Ad Jd 8d 5d 2d', 'Ts 9h 8d 7c 6s', '7s 7h 7d Kc 3s', 'As Ah 9d 9c 4s', 'Js Jh Ad 8c 3s', 'Ah Jd 9c 6s 2h'];
+    for (var i = 1; i < best.length; i++) ok(ev(best[i - 1]) > ev(best[i]), best[i - 1] + ' should beat ' + best[i]);
+  });
+  test('the wheel is a five-high straight, below six high', function () {
+    equal(E.name(ev('As 2h 3d 4c 5s 9h Kd')), 'a straight, five high');
+    ok(ev('2h 3d 4c 5s 6h') > ev('As 2h 3d 4c 5s'), 'six high beats the wheel');
+  });
+  test('kickers decide equal pairs and equal hands tie', function () {
+    ok(ev('As Kh 7d 5c 2s') > ev('Ad Qh 7s 5d 2c') , 'king kicker beats queen');
+    ok(ev('Ks Kh Ad 7c 2s') > ev('Kd Kc Qd 7h 2c'), 'pair of kings, ace kicker');
+    equal(ev('As Kh Qd 7c 2s 3h 4d') === ev('Ad Kc Qs 7h 2c 3s 4c'), true, 'same five cards tie');
+  });
+
+  /* Acceptance check 10: outs and the 35.0% figure. */
+  test('flush draw 9 outs, open-ended 8, gutshot 4', function () {
+    equal(E.draws(h('Ah Qh'), h('Kh 7h 2c')).outs.length, 9, 'flush draw');
+    equal(E.draws(h('Qc Jd'), h('Ts 9d 3c')).outs.length, 8, 'open-ended');
+    equal(E.draws(h('Qc Jd'), h('9s 8d 3c')).outs.length, 4, 'gutshot');
+  });
+  test('9 outs with two cards to come is 35.0%', function () {
+    equal((E.hitChance(9, 47, 2) * 100).toFixed(1), '35.0');
+  });
+  test('the best hand on 5-6-7-8-2 is a ten-high straight', function () {
+    equal(E.name(E.nuts(h('5d 6c 7h 8s 2c')).score), 'a straight, ten high');
+  });
+
+  /* Acceptance check 10: equity. */
+  test('aces against kings preflop win 82% give or take 2', function () {
+    var eq = PC.equity.equity(h('As Ah'), [], [[{ cards: h('Ks Kd'), w: 1 }]], { iterations: 40000, ms: 0, rand: C.rng(7) });
+    ok(Math.abs(eq - 0.82) <= 0.02, 'equity was ' + (eq * 100).toFixed(1) + '%');
+  });
+
+  /* Acceptance checks 4 and 10: chips, with the $2.00 chip dropped as answered on the plan. */
+  function counts(list) { return list.map(function (x) { return x.count; }); }
+  test('a $10 buy-in starts as 10, 10, 8, 5 and 4 chips', function () {
+    var d = S.defaults();
+    equal(counts(S.startingStack(1000, d.chips)), [10, 10, 8, 5, 4]);
+  });
+  test('a stack after the big blind keeps the same mix of chips', function () {
+    equal(counts(S.rack(990, S.defaults().chips)), [10, 9, 8, 5, 4]);
+  });
+  test('a bet is drawn with the fewest chips, largest first', function () {
+    var got = S.breakdown(290, S.defaults().chips).map(function (x) { return x.chip.name + ' ' + x.count; });
+    equal(got, ['black 2', 'green 1', 'blue 1', 'red 1', 'white 1']);
+  });
+  test('settings that cannot be played are refused', function () {
+    var s = S.defaults(); s.bigBlind = 12;
+    equal(S.problem(s), 'Blinds and buy-in must be multiples of the smallest chip, $0.05.');
+    equal(S.problem(S.defaults()), '');
+  });
+
+  /* Acceptance check 5: betting, side pots, split pots. */
+  function table(stacks, deal, button) {
+    var t = new T(stacks.map(function (s, i) { return { name: 'P' + i, stack: s }; }), { smallBlind: 5, bigBlind: 10, unit: 5, button: button });
+    /* deck order: one card each from the seat after the button, twice, then the board */
+    var n = stacks.length, first = [], second = [];
+    for (var k = 1; k <= n; k++) { var cards = h(deal.hands[(button + 1 + k) % n]); first.push(cards[0]); second.push(cards[1]); }
+    t.startHand({ deck: first.concat(second, h(deal.board)) });
+    return t;
+  }
+  function stacks(t) { return t.players.map(function (p) { return p.stack; }); }
+
+  test('three all-ins make a main pot and a side pot, and the excess goes back', function () {
+    /* button is seat 0 after the deal moves it from 2 */
+    var t = table([100, 300, 500], { hands: ['As Ad', 'Ks Kd', 'Qs Qd'], board: '2c 7h 9s 3d 4c' }, 2);
+    t.act({ type: 'raise', to: 100 });
+    t.act({ type: 'raise', to: 300 });
+    t.act({ type: 'call' });
+    equal(t.over, true, 'hand over');
+    equal(stacks(t), [300, 400, 200]);
+  });
+  test('equal hands split the pot, the odd chip to the first winner left of the button', function () {
+    var t = table([1000, 1000, 1000], { hands: ['As Kd', '7c 2d', 'Ad Ks'], board: 'Qs Jh Td 3c 4h' }, 2);
+    t.act({ type: 'call' });
+    t.act({ type: 'fold' }); /* the small blind leaves 5 cents behind */
+    t.act({ type: 'check' });
+    while (!t.over) t.act({ type: 'check' });
+    equal(stacks(t), [1000, 995, 1005]);
+  });
+  test('the minimum raise is the last raise', function () {
+    var t = table([1000, 1000, 1000], { hands: ['As Ad', 'Ks Kd', 'Qs Qd'], board: '2c 7h 9s 3d 4c' }, 2);
+    equal(t.legal().minTo, 20);
+    t.act({ type: 'raise', to: 50 });
+    equal(t.legal().minTo, 90);
+  });
+  test('a short all-in does not let the raiser raise again', function () {
+    var t = table([1000, 130, 1000], { hands: ['As Ad', 'Ks Kd', 'Qs Qd'], board: '2c 7h 9s 3d 4c' }, 2);
+    t.act({ type: 'raise', to: 100 });
+    t.act({ type: 'raise', to: 130 });
+    t.act({ type: 'call' });
+    equal(t.legal().canRaise, false);
+  });
+  test('the big blind may still raise when everyone limps', function () {
+    var t = table([1000, 1000, 1000], { hands: ['As Ad', 'Ks Kd', 'Qs Qd'], board: '2c 7h 9s 3d 4c' }, 2);
+    t.act({ type: 'call' });
+    t.act({ type: 'call' });
+    equal([t.toAct, t.legal().canRaise, t.street], [2, true, 0]);
+  });
+  test('the button moves on each hand', function () {
+    var t = table([1000, 1000, 1000], { hands: ['As Ad', 'Ks Kd', 'Qs Qd'], board: '2c 7h 9s 3d 4c' }, 2);
+    while (!t.over) t.act({ type: 'fold' });
+    t.startHand();
+    equal(t.button, 1);
+  });
+
+  /* Acceptance check 6: the coach's questions follow the approved flow. */
+  function ids(list) { return list.map(function (q) { return q.key.replace(/^s\d(b\d+)?/, ''); }); }
+  var seen = { known: function () { return true; } };
+  test('the coach asks the planned questions on each street', function () {
+    var t = table([1000, 1000, 1000], { hands: ['Qc Jd', 'Ks Kd', '2s 2d'], board: 'Ts 9d 3c 3d 4c' }, 2);
+    t.players.forEach(function (p) { p.style = 'shark'; });
+    equal(ids(K.questions(t, 0, seen)), ['strength', 'seat'], 'preflop');
+    t.act({ type: 'call' }); t.act({ type: 'call' }); t.act({ type: 'check' });
+    t.act({ type: 'bet', to: 30 }); t.act({ type: 'fold' });
+    var flop = K.questions(t, 0, seen);
+    equal(ids(flop), ['have', 'texture', 'outs', 'chance', 'price', 'worth', 'read'], 'flop');
+    equal(flop[2].choices[flop[2].answer], '8', 'outs answer');
+    equal(flop[4].choices[flop[4].answer], '33%', 'price of $0.30 into $0.60');
+    t.act({ type: 'call' });
+    t.act({ type: 'check' }); t.act({ type: 'check' });
+    t.act({ type: 'check' });
+    equal(ids(K.questions(t, 0, seen)), ['have', 'nuts', 'plan'], 'river with no bet');
+  });
+  test('bluffing into a Station is graded a mistake', function () {
+    var t = table([1000, 1000], { hands: ['7c 2d', 'Ks 9d'], board: 'As Kd 9c 4h 3s' }, 1);
+    t.players[1].style = 'station';
+    t.act({ type: 'call' }); t.act({ type: 'check' });
+    t.act({ type: 'check' });
+    var g = K.grade(K.advise(t, 0, seen), 'bet');
+    equal(g.grade, 'Mistake');
+    ok(/Station .* bluff cannot work/.test(g.reason), 'the reason should be the Station, got: ' + g.reason);
+  });
+  test('folding when checking is free is graded a mistake', function () {
+    var g = K.grade({ best: 'check', ok: [], toCall: 0, why: '' }, 'fold');
+    equal(g.grade, 'Mistake');
+    ok(/Checking was free/.test(g.reason), 'the reason should be the free check, got: ' + g.reason);
+  });
+
+  /* Acceptance check 8: bots play as often as their style says, over 2,000 hands. */
+  function simulate(hands, seed) {
+    var rand = C.rng(seed);
+    var players = B.ORDER.map(function (s) { return { name: s, style: s, stack: 1000 }; });
+    var t = new T(players, { smallBlind: 5, bigBlind: 10, unit: 5, rand: rand });
+    var played = players.map(function () { return 0; });
+    for (var i = 0; i < hands; i++) {
+      players.forEach(function (p) { p.stack = 1000; });
+      t.startHand();
+      while (!t.over) t.act(B.decide(t, rand));
+      players.forEach(function (p, seat) {
+        if (t.log.some(function (e) { return e.seat === seat && e.street === 0 && (e.type === 'call' || e.type === 'raise'); })) played[seat]++;
+      });
+      var total = players.reduce(function (a, p) { return a + p.stack; }, 0);
+      if (total !== 5000) throw new Error('chips changed hands wrongly: ' + total);
+    }
+    var out = {};
+    B.ORDER.forEach(function (s, seat) { out[s] = played[seat] / hands * 100; });
+    return out;
+  }
+  test('each style plays within 5 points of its target over 2,000 hands', function () {
+    var rates = simulate(2000, 11), targets = { rock: 12, shark: 22, station: 45, maniac: 60, trapper: 25 };
+    var text = Object.keys(targets).map(function (s) { return s + ' ' + rates[s].toFixed(1) + '% (target ' + targets[s] + ')'; }).join(', ');
+    Object.keys(targets).forEach(function (s) { ok(Math.abs(rates[s] - targets[s]) <= 5, text); });
+    return text;
+  });
+
+  PC.tests = {
+    list: tests, simulate: simulate,
+    run: function (only) {
+      return tests.filter(function (t) { return !only || only.indexOf(t.name) >= 0; }).map(function (t) {
+        try { return { name: t.name, pass: true, note: t.fn() || '' }; }
+        catch (e) { return { name: t.name, pass: false, note: e.message }; }
+      });
+    }
+  };
+
+  if (typeof document !== 'undefined') {
+    setTimeout(function () {
+      var results = PC.tests.run(), failed = results.filter(function (r) { return !r.pass; }).length;
+      document.getElementById('summary').textContent = failed ? failed + ' of ' + results.length + ' tests failed' : 'All ' + results.length + ' tests passed';
+      document.getElementById('summary').className = failed ? 'fail' : 'pass';
+      results.forEach(function (r) {
+        var li = document.createElement('li');
+        li.className = r.pass ? 'pass' : 'fail';
+        li.textContent = (r.pass ? 'PASS ' : 'FAIL ') + r.name + (r.note ? ' — ' + r.note : '');
+        document.getElementById('results').appendChild(li);
+      });
+    }, 20);
+  }
+})(window.PC = window.PC || {});
