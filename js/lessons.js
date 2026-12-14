@@ -216,4 +216,37 @@
         { say: 'Ben had 10-9, the best possible hand. Read the board first, then your own cards.' }] }
   ]);
 
+  track('Price and odds', [
+    { id: 'flush-rock', title: 'A flush draw against a Rock', intro: 'You have a flush draw on the turn and a Rock bets half the pot.',
+      styles: ['rock'], button: 0, holes: ['Qh Jh', 'As Ks'], board: 'Kh 8h 4c 2s 5d',
+      steps: ['0:r30', '1:c', '1:k', '0:k', '1:r30',
+        { q: 'The pot is $0.90 with Ava\'s bet and calling costs $0.30. What is the price?', choices: ['25%', '33%', '50%'], a: 0,
+          why: 'Price is the call divided by the pot after calling: 30 / 120 is 25%. You need to win at least that often.', fact: { price: 25 } },
+        { q: 'You have 9 outs with one card to come. Call or fold?', choices: ['Call, a flush is strong', 'Fold', 'Raise to $1.00'], a: 1,
+          why: 'Outs x 2 is 18%, and the exact figure is 19.6%, under the 25% price. A Rock rarely pays off when the third heart arrives, so fold.', move: '0:f', fact: { outs: 9, chance: '19.6%', price: 25 } }] },
+    { id: 'flush-station', title: 'The same draw against a Station', intro: 'The same cards and the same bet, but this time the bettor calls almost anything.',
+      styles: ['station'], button: 0, holes: ['Qh Jh', 'Kd 9s'], board: 'Kh 8h 4c 2s 5h',
+      steps: ['0:r30', '1:c', '1:k', '0:k', '1:r30',
+        { q: 'The price is still 25% and you still have 9 outs. What do you do?', choices: ['Fold, the price is too high', 'Raise to $1.00', 'Call'], a: 2,
+          why: 'Your 19.6% chance is a little under the 25% price now. A Station will call a river bet, so the money you win when you hit makes up the gap.', move: '0:c', fact: { outs: 9, chance: '19.6%', price: 25 } },
+        '1:k',
+        { q: 'The river is a heart and Ava checks. What now?', choices: ['Bet $0.90', 'Check', 'Fold'], a: 0,
+          why: 'You made a flush, ace of hearts aside, that beats what a Station calls with. Bet big: this is the payment your call was for.', move: '0:r90', fact: { hand: 'a flush, king high' } },
+        '1:c'] },
+    { id: 'gutshot', title: 'A gutshot against a big bet', intro: 'You have queen-jack and only one rank can make your straight.',
+      styles: ['shark'], button: 0, holes: ['Qc Jd', 'As 9h'], board: '9s 8d 3c 2h 5s',
+      steps: ['0:r30', '1:c', '1:k', '0:k', '1:r60',
+        { q: 'On 9-8-3-2, how many outs make your straight?', choices: ['8', '4', '2'], a: 1,
+          why: 'Only a ten fills Q-J-10-9-8, so 4 outs. A straight missing a middle card is called a gutshot.', fact: { outs: 4 } },
+        { q: 'Ava bets the whole pot, $0.60. Call or fold?', choices: ['Fold', 'Call', 'Raise'], a: 0,
+          why: 'The price is 33% and your chance is 8.7%. That gap is far too wide, so fold.', move: '0:f', fact: { outs: 4, chance: '8.7%', price: 33 } }] },
+    { id: 'oesd-small', title: 'A draw against a small bet', intro: 'You have nine-eight and the flop gives you a draw at both ends.',
+      styles: ['shark'], button: 0, holes: ['9s 8d', 'Ah 7c'], board: '7h 6c 2d Ks 3h',
+      steps: ['0:c', '1:r30', '0:c', '1:r20',
+        { q: 'Ava bets $0.20, a third of the pot. What is the price?', choices: ['33%', '20%', '10%'], a: 1,
+          why: 'You pay $0.20 to play for a $1.00 pot: 20%. Small bets give you a cheap look.', fact: { price: 20 } },
+        { q: 'A ten or a five makes your straight. Call or fold?', choices: ['Fold', 'Go all-in', 'Call'], a: 2,
+          why: 'You have 8 outs, a 31.5% chance by the river, well above the 20% price. Call.', move: '0:c', fact: { outs: 8, chance: '31.5%', price: 20 } }] }
+  ]);
+
 })(window.PC = window.PC || {});
