@@ -288,4 +288,51 @@
         { say: 'Ava had three sevens all along.' }] }
   ]);
 
+  track('Whole hands', [
+    { id: 'queens-ace', title: 'Queens when an ace lands', intro: 'You have a big pair against a Shark. Play it through the turn.',
+      styles: ['shark'], button: 0, holes: ['Qs Qh', 'Ac Kc'], board: '8d 5c 2s Ad 3h',
+      steps: [
+        { q: 'What do you do with a pair of queens?', choices: ['Call', 'Raise to $0.30', 'Fold'], a: 1,
+          why: 'Queens are a premium pair. Raise while you are ahead.', move: '0:r30' },
+        '1:c', '1:k',
+        { q: 'The flop is 8-5-2 and Ava checks. What now?', choices: ['Bet $0.40', 'Check', 'Fold'], a: 0,
+          why: 'Your overpair beats every pair on this board. Bet so that weaker pairs and high cards pay.', move: '0:r40', fact: { hand: 'an overpair, queens' } },
+        '1:c', '1:r90',
+        { q: 'An ace lands and the Shark bets $0.90. What do you do?', choices: ['Raise', 'Go all-in', 'Fold'], a: 2,
+          why: 'A Shark who called twice and now bets very often has an ace. Your queens went from best to second best, so let them go.', move: '0:f', fact: { hand: 'a pocket pair under the board, queens' } },
+        { say: 'Ava had ace-king. A good hand before the flop can be a fold later.' }] },
+    { id: 'draw-maniac', title: 'A flush draw against a Maniac', intro: 'You have ace-ten of hearts and the Maniac keeps betting.',
+      styles: ['maniac'], button: 0, holes: ['Ah Th', 'Ks 7d'], board: 'Kh 6h 2c 8d 4h',
+      steps: ['0:r30', '1:c', '1:r30',
+        { q: 'Ava bets $0.30 on a flop with two hearts. What do you do?', choices: ['Call', 'Fold', 'Check'], a: 0,
+          why: 'You have 9 outs, 35.0% by the river, against a 25% price. Call.', move: '0:c', fact: { outs: 9, chance: '35.0%', price: 25 } },
+        '1:r60',
+        { q: 'The turn misses and Ava bets $0.60 into $1.20. The price is 25%. Do you continue?', choices: ['Fold, the draw missed', 'Call', 'Go all-in'], a: 1,
+          why: 'With one card left you hit 19.6% of the time. Your ace may also be good against a Maniac, and a heart will be paid, so call.', move: '0:c', fact: { outs: 9, chance: '19.6%', price: 25 } },
+        '1:r100',
+        { q: 'The river is a heart and Ava bets $1.00. What do you do?', choices: ['Call', 'Fold', 'Raise to $3.00'], a: 2,
+          why: 'You have a flush with the ace, the best hand on this board. Raise: a Maniac often calls or raises again.', move: '0:r300', fact: { hand: 'a flush, ace high', nuts: 'a flush, ace high' } },
+        '1:c'] },
+    { id: 'set-station', title: 'A set on a wet board', intro: 'You flop three sevens, but the board offers straights and flushes.',
+      styles: ['station'], button: 0, holes: ['7s 7d', 'Jh 9d'], board: '7h 9h 8c 2s Kc',
+      steps: ['0:r30', '1:c', '1:k',
+        { q: 'The flop is 7-9-8 with two hearts. What do you do with your set?', choices: ['Check and hope nobody draws', 'Bet $0.50', 'Fold'], a: 1,
+          why: 'You are ahead now, but many cards could change that. Bet big so draws pay to chase, and a Station will pay.', move: '0:r50', fact: { hand: 'a set of sevens' } },
+        '1:c', '1:k',
+        { q: 'The turn is a harmless two and Ava checks. What now?', choices: ['Bet $1.20', 'Check', 'Fold'], a: 0,
+          why: 'No draw arrived, so charge them again. A Station calls with a single pair.', move: '0:r120', fact: { hand: 'a set of sevens' } },
+        '1:c', '1:k',
+        { q: 'The river is a king and no flush came. Ava checks. What now?', choices: ['Check behind', 'Fold', 'Bet $2.00'], a: 2,
+          why: 'Only a straight beats you, and this player would usually have raised one. Bet for value.', move: '0:r200', fact: { hand: 'a set of sevens' } },
+        '1:c'] },
+    { id: 'river-bluff', title: 'One river, two opponents', intro: 'Your draw misses. Whether to bluff depends on who is across from you.',
+      styles: ['shark'], button: 0, holes: ['Jc Tc', '8d 8h'], board: '9c 4c 2d Kh As',
+      steps: ['0:r30', '1:c', '1:k', '0:r40', '1:c', '1:k', '0:k', '1:k',
+        { q: 'You missed, and the river is an ace. The Shark checks. What do you do?', choices: ['Check and give up', 'Bet $1.00', 'Fold'], a: 1,
+          why: 'You cannot win a showdown with jack high. Your raise makes an ace believable, and a Shark can fold a middle pair.', move: '0:r100', fact: { hand: 'ace high, all on the board' } },
+        '1:f',
+        { q: 'Same cards, but the player is a Station. What is the right river move?', choices: ['Bet $1.00 again', 'Go all-in', 'Check'], a: 2,
+          why: 'A Station calls with any pair, so the bluff only loses money. The cards are the same; the player changes the answer.' }] }
+  ]);
+
 })(window.PC = window.PC || {});
