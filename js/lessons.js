@@ -1,6 +1,7 @@
 /* The scenario lessons, as data, and the few lines that play one on the engine.
    Seat 0 is the player. Money is in cents; blinds are $0.05/$0.10 and every stack is $10.00,
    unless a lesson sets blinds: [small, big] and stacks: one amount, or one per seat.
+   The Advanced lessons are in lessons-advanced.js.
    A lesson takes its level from its track. A decision's `a` indexes `choices` as written here:
    the screen shuffles them, and saved picks keep the written index.
    Steps: 'seat:move' is a scripted move (f fold, k check, c call, r60 bet or raise to 60);
@@ -93,7 +94,7 @@
   }
 
   PC.lessons = lessons;
-  PC.lesson = { LEVELS: LEVELS, TRACKS: TRACKS, Run: Run, resume: resume, decisions: decisions, score: score };
+  PC.lesson = { LEVELS: LEVELS, TRACKS: TRACKS, track: track, Run: Run, resume: resume, decisions: decisions, score: score };
 
   function track(name, list) {
     var level = levelOf(name).id;

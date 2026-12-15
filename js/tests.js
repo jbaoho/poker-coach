@@ -351,6 +351,10 @@
     equal(sizes, [[4, 4, 4], [4, 4, 4]]);
     equal(PC.lesson.LEVELS.map(function (v) { return v.id; }), ['novice', 'intermediate', 'advanced']);
   });
+  /* POC-9 plan: the six Advanced tracks, four lessons each */
+  test('Advanced holds six tracks of four lessons', function () {
+    equal(PC.lesson.LEVELS[2].tracks.map(function (name) { return inLevel('advanced').filter(function (l) { return l.track === name; }).length; }), [4, 4, 4, 4, 4, 4]);
+  });
   /* saved progress is kept by lesson id */
   test('the first 24 lessons keep their ids', function () {
     equal(inLevel('novice').concat(inLevel('intermediate')).map(function (l) { return l.id; }),
@@ -363,7 +367,8 @@
     var out = [], list = PC.lesson.decisions(l), advanced = l.level === 'advanced';
     var big = (l.blinds || [5, 10])[1];
     [].concat(l.stacks || 1000).forEach(function (s) {
-      if (s < 20 * big || s > 150 * big) out.push('a stack of ' + s / big + ' big blinds');
+      /* a televised hand keeps the depth it was really played at */
+      if (s < 20 * big || (s > 150 * big && !l.televised)) out.push('a stack of ' + s / big + ' big blinds');
     });
     if (Array.isArray(l.stacks) && l.stacks.length !== l.holes.length) out.push('not one stack per seat');
     if (advanced ? list.length < 3 || list.length > 5 : list.length < 2) out.push(list.length + ' decisions');
