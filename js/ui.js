@@ -5,8 +5,7 @@
   var app = document.getElementById('app'), pop = document.getElementById('pop');
   var settings = S.load(), stats = S.loadStats();
   var session = null, screen = 'home', timer = null, rand = Math.random;
-  var REVEAL_AFTER = 15;
-  var L = PC.lesson, progress = S.loadLessons(), run = null;
+    var L = PC.lesson, progress = S.loadLessons(), run = null;
   var view = null; /* what the felt draws: the play session or a lesson run */
 
   function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
@@ -47,7 +46,7 @@
     while (styles.length < n) styles = styles.concat(C.shuffle(B.ORDER.slice(), rand));
     var players = [{ name: 'You', stack: settings.buyIn }];
     for (var i = 0; i < n; i++) {
-      players.push({ name: B.NAMES[i], style: styles[i], stack: settings.buyIn, seen: { hands: 0, played: 0, raised: 0 }, tag: '', confirmed: false });
+      players.push({ name: B.NAMES[i], style: styles[i], stack: settings.buyIn, seen: K.newSeen(), tag: '', confirmed: false });
     }
     var table = new PC.engine.Table(players, { smallBlind: settings.smallBlind, bigBlind: settings.bigBlind, unit: S.unit(settings), rand: rand, button: Math.floor(rand() * players.length) });
     return { table: table, notes: [], hand: null };
@@ -58,7 +57,8 @@
       var p = session.table.players[seat];
       return settings.showStyles || p.confirmed;
     },
-    seen: function (seat) { return session.table.players[seat].seen; }
+    seen: function (seat) { return session.table.players[seat].seen; },
+    guess: function (seat) { return session.table.players[seat].tag; }
   };
 
   function deal() {
@@ -125,21 +125,19 @@
     S.saveStats(stats);
     t.players.forEach(function (p, i) {
       if (!i || p.out) return;
-      var pre = t.log.filter(function (e) { return e.seat === i && e.street === 0; });
-      p.seen.hands++;
-      if (pre.some(function (e) { return e.type === 'call' || e.type === 'raise'; })) p.seen.played++;
-      if (pre.some(function (e) { return e.type === 'raise'; })) p.seen.raised++;
+      K.observe(p.seen, t.log, i);
       checkTag(p);
     });
   }
 
   function checkTag(p) {
-    if (!p.tag || p.confirmed || settings.showStyles || p.seen.hands < REVEAL_AFTER) return;
+    if (!p.tag || p.confirmed || settings.showStyles || K.read(p.seen).state !== 'clear') return;
     p.confirmed = true;
     var label = B.STYLES[p.style].label;
-    session.notes.push(p.tag === p.style
-      ? 'You read ' + p.name + ' right: ' + label + '. ' + B.STYLES[p.style].blurb
-      : p.name + ' is a ' + label + ', not a ' + B.STYLES[p.tag].label + '. ' + B.STYLES[p.style].blurb);
+    session.notes.push((p.tag === p.style
+      ? 'You read ' + p.name + ' right: ' + label + '.'
+      : p.name + ' is a ' + label + ', not a ' + B.STYLES[p.tag].label + '.') +
+      ' Seen: ' + K.evidence(p.seen) + '. ' + B.STYLES[p.style].blurb);
   }
 
   /* ---------- table ---------- */
@@ -180,7 +178,7 @@
     var tag = '';
     if (i && view.lesson) tag = '<div class="mute">' + B.STYLES[p.style].label + '</div>';
     else if (i) {
-      var label = ctx.known(i) ? B.STYLES[p.style].label : p.tag ? B.STYLES[p.tag].label + '?' : 'Guess style';
+      var label = ctx.known(i) ? B.STYLES[p.style].label : p.tag ? B.STYLES[p.tag].label + '?' : 'Type?';
       tag = '<button data-do="tag" data-arg="' + i + '">' + label + '</button>';
     }
     var stack = i === 0
@@ -289,7 +287,7 @@
       var cards = p.hole.map(function (c) { return cardHtml(revealed(i) ? c : null, 'small'); }).join('');
       var hand = revealed(i) && t.board.length ? E.describe(p.hole, t.board) : '';
       var reads = (h.reads[i] || []).map(function (r) { return PC.engine.STREETS[r.street] + ': you said “' + r.said + '”' + (r.right ? ' (matches the estimate)' : ' (estimate: “' + r.answer + '”)'); });
-      var style = ctx.known(i) ? B.STYLES[p.style].label : p.tag ? 'you guess ' + B.STYLES[p.tag].label : 'style not guessed';
+      var style = ctx.known(i) ? B.STYLES[p.style].label : p.tag ? 'you guess ' + B.STYLES[p.tag].label : 'type not guessed';
       return '<div class="item"><div>' + cards + '</div><div>' + esc(p.name) + ' · ' + style + (p.folded ? ' · folded' : '') + (hand ? ' · ' + hand : '') + '</div>' +
         reads.map(function (r) { return '<div class="mute">' + esc(r) + '</div>'; }).join('') + '</div>';
     }).join('');
@@ -300,6 +298,7 @@
     var t = session.table, h = session.hand;
     var html = notesHtml();
     if (session.deals === 1 && !t.over && !t.board.length) html += '<div class="note">You bought in for ' + money(settings.buyIn) + ':' + chipsHtml(S.startingStack(settings.buyIn, settings.chips)) + '</div>';
+    if (session.deals === 1 && !settings.showStyles) html += '<div class="note">Each opponent keeps one type all session, tight or loose and passive or aggressive: tap Type? to guess.</div>';
     if (t.over) return html + reviewHtml();
     html += '<h2>Coach · ' + PC.engine.STREETS[t.street] + '</h2>';
     if (settings.coach === 'off') return html + '<p class="mute">The coach is quiet during hands. You still get a review at the end.</p>';
@@ -322,7 +321,7 @@
 
   function homeHtml() {
     var share = stats.moves ? Math.round(stats.good / stats.moves * 100) + '%' : '–';
-    return '<div class="page"><h1>Poker coach</h1><p class="mute">Practise Texas Hold\'em against five kinds of player, with a coach asking the questions a good player asks. Play money only.</p>' +
+    return '<div class="page"><h1>Poker coach</h1><p class="mute">Practise Texas Hold\'em against four kinds of player, with a coach asking the questions a good player asks. Play money only.</p>' +
       '<div class="menu"><button class="primary" data-do="play">Play</button><button data-do="go" data-arg="lessons">Lessons</button><button data-do="go" data-arg="settings">Settings</button></div>' +
       '<p id="stats">Hands played: ' + stats.hands + ' · Moves graded Good: ' + share + ' · Net: ' + money(stats.net) + '</p>' +
       '<h2>Hand rankings, best first</h2><table>' + RANKINGS.map(function (r, i) {
@@ -447,7 +446,7 @@
       '<p class="mute">Starting stack:</p><div id="stack">' + stackHtml(s) + '</div>' +
       '<h2>Table</h2>' + field('Seats', select('seats', s.seats, [2, 3, 4, 5, 6, 7, 8, 9].map(function (n) { return [n, n]; }))) +
       field('Coach', select('coach', s.coach, [['quiz', 'Quiz every street'], ['hints', 'Hints when asked'], ['off', 'Off']])) +
-      field('Opponent styles', select('showStyles', s.showStyles, [[false, 'Hidden until guessed'], [true, 'Always shown']])) +
+      field('Opponent types', select('showStyles', s.showStyles, [[false, 'Hidden until guessed'], [true, 'Always shown']])) +
       field('Show folded hands', select('showFolded', s.showFolded, [[true, 'On'], [false, 'Off']])) +
       '<p><button data-do="reset">Reset to defaults</button></p></div>';
   }
@@ -490,17 +489,56 @@
   function showPop(html) { pop.innerHTML = '<div class="box">' + html + '</div>'; pop.hidden = false; }
   function closePop() { pop.hidden = true; pop.innerHTML = ''; }
 
-  function tagPop(i) {
-    var p = session.table.players[i], seen = p.seen;
-    var watched = 'Watched ' + seen.hands + ' hands: played ' + seen.played + ', raised ' + seen.raised + ' before the flop.';
-    if (ctx.known(i)) {
-      showPop('<h2>' + esc(p.name) + ': ' + B.STYLES[p.style].label + '</h2><p>' + esc(B.STYLES[p.style].blurb) + '</p><p class="mute">' + watched + '</p><button data-do="close">Close</button>');
-      return;
+  /* Where each type sits on the grid: column by hands played, row by betting. */
+  var CORNERS = { shark: [0, 0], maniac: [1, 0], rock: [0, 1], station: [1, 1] };
+
+  /* The threshold of each share sits on the grid's middle line. */
+  function place(share, cut) { return share < cut ? share / cut / 2 : 0.5 + (share - cut) / (1 - cut) / 2; }
+
+  /* Fewer moves after the flop than this say too little to call a player passive or aggressive. */
+  var FEW_MOVES = 10;
+  function acted(seen) { return seen.bet + seen.raise + seen.call + seen.fold; }
+  function how(col, row) { return (col ? 'loose' : 'tight') + ', ' + (row ? 'passive' : 'aggressive'); }
+
+  function gridSvg(name, r, seen) {
+    var out = '<svg class="grid" viewBox="0 0 340 214" role="img" aria-label="Grid of the four types: tight or loose across, passive or aggressive up' +
+      (r.playShare === null ? '' : ', with a dot for ' + esc(name)) + '"><rect x="40" y="10" width="290" height="170"/><line x1="185" y1="10" x2="185" y2="180"/><line x1="40" y1="95" x2="330" y2="95"/>';
+    B.ORDER.forEach(function (id) {
+      var c = CORNERS[id], x = c[0] ? 322 : 48, anchor = c[0] ? ' text-anchor="end"' : '';
+      out += '<text class="type" x="' + x + '" y="' + (c[1] ? 172 : 28) + '"' + anchor + '>' + B.STYLES[id].label + '</text>' +
+        '<text x="' + x + '" y="' + (c[1] ? 156 : 44) + '"' + anchor + '>' + how(c[0], c[1]) + '</text>';
+    });
+    if (r.playShare !== null) {
+      var px = 40 + 290 * place(r.playShare, K.TIGHT), py = acted(seen) < FEW_MOVES ? 95 : 134 - 78 * place(r.aggShare, K.PASSIVE); /* kept clear of the corner names */
+      out += '<circle cx="' + px.toFixed(1) + '" cy="' + py.toFixed(1) + '" r="6"/>';
     }
-    showPop('<h2>What kind of player is ' + esc(p.name) + '?</h2><p class="mute">' + watched + ' The coach checks your guess after ' + REVEAL_AFTER + ' hands.</p><div class="choices">' +
-      B.ORDER.map(function (id) {
-        return '<button data-do="guess" data-arg="' + i + ':' + id + '"' + (p.tag === id ? ' class="right"' : '') + '>' + B.STYLES[id].label + '<span>' + esc(B.STYLES[id].blurb) + '</span></button>';
-      }).join('') + '</div><button data-do="close">Close</button>');
+    return out + '<text x="185" y="198" text-anchor="middle">plays few hands → plays many</text>' +
+      '<text x="28" y="95" text-anchor="middle" transform="rotate(-90 28 95)">calls → bets</text></svg>';
+  }
+
+  function countsHtml(seen, r) {
+    var pc = function (x) { return Math.round(x * 100) + '%'; };
+    var moves = acted(seen);
+    return '<ul class="counts"><li>Seen ' + seen.hands + ' hands</li>' +
+      (seen.hands ? '<li>Plays ' + seen.played + ' of ' + seen.hands + ' (' + pc(r.playShare) + '): ' + (r.playShare < K.TIGHT ? 'tight' : 'loose') + '</li>' +
+        '<li>Raises before the flop ' + seen.raised + ' of ' + seen.hands + ' (' + pc(seen.raised / seen.hands) + ')</li>' : '') +
+      (moves ? '<li>After the flop: bets or raises ' + (seen.bet + seen.raise) + ', calls ' + seen.call + ', folds ' + seen.fold + ' (' + pc(r.aggShare) + ' bets or raises): ' +
+        (moves < FEW_MOVES ? 'too few moves to tell' : r.aggShare < K.PASSIVE ? 'passive' : 'aggressive') + '</li>' : '<li>After the flop: nothing seen yet</li>') + '</ul>';
+  }
+
+  function tagPop(i) {
+    var p = session.table.players[i], r = K.read(p.seen), known = ctx.known(i);
+    var verdict = r.state === 'early' ? 'Too early to tell.' : r.state === 'leaning' ? 'Leaning one way, not clear yet.' : 'Clear.';
+    var head = known ? '<h2>' + esc(p.name) + ': ' + B.STYLES[p.style].label + '</h2><p>' + esc(B.STYLES[p.style].blurb) + '</p>'
+      : '<h2>What type of player is ' + esc(p.name) + '?</h2><p class="mute">Each opponent keeps one type all session. Types can repeat.</p>';
+    var html = head + gridSvg(p.name, r, p.seen) + countsHtml(p.seen, r);
+    if (!known) {
+      html += '<p class="note">' + verdict + (r.state === 'clear' ? ' Pick a type and the coach checks it now.' : ' The coach checks your guess once it is clear.') + '</p><div class="choices types">' +
+        B.ORDER.map(function (id) {
+          return '<button data-do="guess" data-arg="' + i + ':' + id + '"' + (p.tag === id ? ' class="right"' : '') + '>' + B.STYLES[id].label + '<span>' + how(CORNERS[id][0], CORNERS[id][1]) + '</span></button>';
+        }).join('') + '</div>';
+    }
+    showPop(html + '<button data-do="close">Close</button>');
   }
 
   var handlers = {

@@ -165,26 +165,110 @@
     var rand = C.rng(seed);
     var players = B.ORDER.map(function (s) { return { name: s, style: s, stack: 1000 }; });
     var t = new T(players, { smallBlind: 5, bigBlind: 10, unit: 5, rand: rand });
-    var played = players.map(function () { return 0; });
+    var played = players.map(function () { return 0; }), raised = players.map(function () { return 0; });
     for (var i = 0; i < hands; i++) {
       players.forEach(function (p) { p.stack = 1000; });
       t.startHand();
       while (!t.over) t.act(B.decide(t, rand));
       players.forEach(function (p, seat) {
         if (t.log.some(function (e) { return e.seat === seat && e.street === 0 && (e.type === 'call' || e.type === 'raise'); })) played[seat]++;
+        if (t.log.some(function (e) { return e.seat === seat && e.street === 0 && e.type === 'raise'; })) raised[seat]++;
       });
       var total = players.reduce(function (a, p) { return a + p.stack; }, 0);
-      if (total !== 5000) throw new Error('chips changed hands wrongly: ' + total);
+      if (total !== 4000) throw new Error('chips changed hands wrongly: ' + total);
     }
     var out = {};
-    B.ORDER.forEach(function (s, seat) { out[s] = played[seat] / hands * 100; });
+    B.ORDER.forEach(function (s, seat) { out[s] = { played: played[seat] / hands * 100, raised: raised[seat] / hands * 100 }; });
     return out;
   }
-  test('each style plays within 5 points of its target over 2,000 hands', function () {
-    var rates = simulate(2000, 11), targets = { rock: 12, shark: 22, station: 45, maniac: 60, trapper: 25 };
-    var text = Object.keys(targets).map(function (s) { return s + ' ' + rates[s].toFixed(1) + '% (target ' + targets[s] + ')'; }).join(', ');
-    Object.keys(targets).forEach(function (s) { ok(Math.abs(rates[s] - targets[s]) <= 5, text); });
+  /* Approved plan POC-9, check 7: targets typed from it. */
+  test('each style plays within 5 points and raises within 4 of its targets over 2,000 hands', function () {
+    var rates = simulate(2000, 11), targets = { rock: [12, 8], shark: [22, 18], station: [45, 5], maniac: [60, 40] };
+    var text = Object.keys(targets).map(function (s) {
+      return s + ' ' + rates[s].played.toFixed(1) + '/' + rates[s].raised.toFixed(1) + ' (target ' + targets[s].join('/') + ')';
+    }).join(', ');
+    Object.keys(targets).forEach(function (s) {
+      ok(Math.abs(rates[s].played - targets[s][0]) <= 5 && Math.abs(rates[s].raised - targets[s][1]) <= 4, text);
+    });
     return text;
+  });
+
+  /* POC-9: the type guess must be clear and fair. Six seats, types dealt as the Play screen deals them. */
+  function session(rand) {
+    var styles = C.shuffle(B.ORDER.slice(), rand).concat(C.shuffle(B.ORDER.slice(), rand)).slice(0, 5);
+    var players = [{ name: 'You', style: 'shark', stack: 1000 }].concat(styles.map(function (s, i) {
+      return { name: B.NAMES[i], style: s, stack: 1000, seen: K.newSeen() };
+    }));
+    return new T(players, { smallBlind: 5, bigBlind: 10, unit: 5, rand: rand });
+  }
+  test('a player checked as clear reads as their true type at least 90% of the time', function () {
+    var rand = C.rng(23), right = {}, total = {};
+    B.ORDER.forEach(function (s) { right[s] = 0; total[s] = 0; });
+    for (var n = 0; n < 300; n++) {
+      var t = session(rand), done = {};
+      for (var hand = 0; hand < 60; hand++) {
+        t.players.forEach(function (p) { p.stack = 1000; });
+        t.startHand();
+        while (!t.over) t.act(B.decide(t, rand));
+        t.players.forEach(function (p, seat) {
+          if (!seat || done[seat]) return;
+          K.observe(p.seen, t.log, seat);
+          var r = K.read(p.seen);
+          if (r.state !== 'clear') return;
+          done[seat] = true; total[p.style]++;
+          if (r.lead === p.style) right[p.style]++;
+        });
+      }
+    }
+    var text = B.ORDER.map(function (s) { return s + ' ' + (right[s] / total[s] * 100).toFixed(1) + '% of ' + total[s]; }).join(', ');
+    B.ORDER.forEach(function (s) { ok(total[s] > 200 && right[s] / total[s] >= 0.9, text); });
+    return text;
+  });
+  test('no coach text names a hidden, unguessed type over 300 hands', function () {
+    var rand = C.rng(31), t = session(rand), texts = 0;
+    var hidden = { known: function () { return false; }, guess: function () { return ''; }, seen: function (s) { return t.players[s].seen; }, rand: rand };
+    function check(text) { texts++; ok(!/\b(rock|shark|station|maniac)\b/i.test(text), 'names a type: ' + text); }
+    for (var hand = 0; hand < 300; hand++) {
+      t.players.forEach(function (p) { p.stack = 1000; });
+      t.startHand();
+      var asked = false;
+      while (!t.over) {
+        var move = B.decide(t, rand);
+        /* one full coaching per hand keeps the run short */
+        if (t.toAct === 0 && !asked) {
+          asked = true;
+          K.questions(t, 0, hidden).forEach(function (q) { check([q.prompt, q.why, q.hint].concat(q.choices).join(' ')); });
+          var advice = K.advise(t, 0, hidden);
+          check(advice.why);
+          ['fold', 'call', 'raise'].forEach(function (m) { check(K.grade(advice, m).reason); });
+        }
+        t.act(move);
+      }
+      t.players.forEach(function (p, seat) { if (seat) K.observe(p.seen, t.log, seat); });
+    }
+    return texts + ' texts';
+  });
+  test('the coach grades a bluff with your guess, and says so', function () {
+    var t = table([1000, 1000], { hands: ['7c 2d', 'Ks 9d'], board: 'As Kd 9c 4h 3s' }, 1);
+    t.players[1].style = 'rock';
+    t.act({ type: 'call' }); t.act({ type: 'check' });
+    t.act({ type: 'check' });
+    var guess = '';
+    var ctx = { known: function () { return false; }, guess: function () { return guess; }, rand: C.rng(5) };
+    var mixed = K.advise(t, 0, ctx);
+    ok(/all four types evenly/.test(mixed.why), mixed.why);
+    guess = 'station';
+    var g = K.grade(K.advise(t, 0, ctx), 'bet');
+    equal(g.grade, 'Mistake');
+    ok(/You guess P1 is a Station/.test(g.reason), g.reason);
+  });
+  test('a type is too early under 25 hands and clear at 60 whatever the evidence', function () {
+    var seen = K.newSeen();
+    seen.hands = 24; seen.played = 24; seen.raised = 24; seen.bet = 20;
+    equal(K.read(seen).state, 'early');
+    /* halfway between the types, so no type gets 9 times ahead */
+    equal(K.read({ hands: 25, played: 5, raised: 3, bet: 0, check: 0, raise: 0, call: 0, fold: 0 }).state, 'leaning');
+    equal(K.read({ hands: 60, played: 12, raised: 4, bet: 0, check: 0, raise: 0, call: 0, fold: 0 }).state, 'clear');
   });
 
   /* Acceptance check 9: the plan's 24 lessons play, and what they state is true. */
