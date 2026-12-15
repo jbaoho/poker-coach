@@ -587,8 +587,8 @@
   }
 
   PC.room = {
-    /* the room server's address, filled in once it is deployed */
-    SERVER: '',
+    /* the Worker named in server/wrangler.toml, under the hosting account's workers.dev name */
+    SERVER: 'wss://poker-coach-rooms.poker-coach-2.workers.dev',
     ALPHABET: ALPHABET, CLOCKS: CLOCKS, newCode: newCode, isCode: isCode, link: link, codeFromHash: codeFromHash,
     ELSEWHERE: ELSEWHERE, cleanSettings: cleanSettings, Dealer: Dealer, Client: Client, browserId: browserId, connect: connect
   };
