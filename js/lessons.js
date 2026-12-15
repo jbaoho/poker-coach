@@ -1,5 +1,8 @@
-/* The 24 scenario lessons, as data, and the few lines that play one on the engine.
-   Seat 0 is the player. Money is in cents; blinds are $0.05/$0.10 and every stack is $10.00.
+/* The scenario lessons, as data, and the few lines that play one on the engine.
+   Seat 0 is the player. Money is in cents; blinds are $0.05/$0.10 and every stack is $10.00,
+   unless a lesson sets blinds: [small, big] and stacks: one amount, or one per seat.
+   A lesson takes its level from its track. A decision's `a` indexes `choices` as written here:
+   the screen shuffles them, and saved picks keep the written index.
    Steps: 'seat:move' is a scripted move (f fold, k check, c call, r60 bet or raise to 60);
    {say} is narration; {q, choices, a, why} is a decision, {move} the move made after it.
    {show} turns every card up for a decision; {fact} holds what it states, checked against the
@@ -8,8 +11,16 @@
   'use strict';
   var C = PC.cards;
 
-  var TRACKS = ['Basics', 'Your cards', 'The board', 'Price and odds', 'Reading players', 'Whole hands'];
+  var LEVELS = [
+    { id: 'novice', name: 'Novice', tracks: ['Basics', 'Your cards', 'The board'] },
+    { id: 'intermediate', name: 'Intermediate', tracks: ['Price and odds', 'Reading players', 'Whole hands'] },
+    { id: 'advanced', name: 'Advanced', tracks: ['Preflop like a pro', 'Ranges, combos and blockers', 'Bet sizing',
+      'Stacks and implied odds', 'Bluffing math', 'How pros and players really play'] }
+  ];
+  var TRACKS = [];
+  LEVELS.forEach(function (v) { TRACKS = TRACKS.concat(v.tracks); });
   var lessons = [];
+  function levelOf(track) { return LEVELS.filter(function (v) { return v.tracks.indexOf(track) >= 0; })[0]; }
 
   /* ---------- running a lesson ---------- */
   function deckFor(lesson) {
@@ -23,18 +34,26 @@
     return deck.concat(C.deck().filter(function (c) { return !used[c]; }));
   }
 
-  function Run(lesson) {
+  /* rand orders the choices, afresh for every try. */
+  function Run(lesson, rand) {
     var names = PC.bots.NAMES;
-    var players = [{ name: 'You', stack: 1000 }].concat(lesson.styles.map(function (s, i) { return { name: names[i], style: s, stack: 1000 }; }));
+    var blinds = lesson.blinds || [5, 10];
+    function stack(seat) { return [].concat(lesson.stacks || 1000)[Array.isArray(lesson.stacks) ? seat : 0]; }
+    var players = [{ name: 'You', stack: stack(0) }].concat(lesson.styles.map(function (s, i) { return { name: names[i], style: s, stack: stack(i + 1) }; }));
     var n = players.length;
     this.lesson = lesson;
-    this.table = new PC.engine.Table(players, { smallBlind: 5, bigBlind: 10, unit: 5, button: (lesson.button + n - 1) % n });
+    this.table = new PC.engine.Table(players, { smallBlind: blinds[0], bigBlind: blinds[1], unit: Math.min(5, blinds[0]), button: (lesson.button + n - 1) % n });
+    this.orders = lesson.steps.map(function (s) {
+      return s.q ? C.shuffle(s.choices.map(function (c, i) { return i; }), rand || Math.random) : null;
+    });
     this.table.startHand({ deck: deckFor(lesson) });
     this.i = 0;
     this.picks = [];
     this.picked = null;
   }
   Run.prototype.step = function () { return this.lesson.steps[this.i]; };
+  /* The order to show this decision's choices in, as indexes into the written list. */
+  Run.prototype.order = function () { return this.orders[this.i]; };
   Run.prototype.done = function () { return this.i >= this.lesson.steps.length; };
   Run.prototype.move = function (code) {
     var t = this.table, parts = code.split(':'), m = parts[1];
@@ -74,10 +93,11 @@
   }
 
   PC.lessons = lessons;
-  PC.lesson = { TRACKS: TRACKS, Run: Run, resume: resume, decisions: decisions, score: score };
+  PC.lesson = { LEVELS: LEVELS, TRACKS: TRACKS, Run: Run, resume: resume, decisions: decisions, score: score };
 
   function track(name, list) {
-    list.forEach(function (l) { l.track = name; lessons.push(l); });
+    var level = levelOf(name).id;
+    list.forEach(function (l) { l.track = name; l.level = level; lessons.push(l); });
   }
 
   /* ---------- tracks ---------- */

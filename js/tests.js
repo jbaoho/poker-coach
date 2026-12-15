@@ -188,11 +188,63 @@
   });
 
   /* Acceptance check 9: the plan's 24 lessons play, and what they state is true. */
-  function facts(run) {
+
+  /* The two-card hands a code stands for, leaving out any holding a known card:
+     'AA', 'AK', 'AKs' (suited), 'AKo' (offsuit), or two exact cards such as 'Qs9h'. */
+  function hands(code, known) {
+    var out = [], ranks = '23456789TJQKA';
+    function free(c) { return known.indexOf(c) < 0; }
+    if (code.length === 4) {
+      var exact = [C.parse(code.slice(0, 2)), C.parse(code.slice(2))];
+      return exact.every(free) ? [exact] : [];
+    }
+    var high = ranks.indexOf(code[0]) + 2, low = ranks.indexOf(code[1]) + 2;
+    if (high < 2 || low < 2) throw new Error('unknown hand code ' + code);
+    C.deck().forEach(function (a) {
+      C.deck().forEach(function (b) {
+        if (C.rank(a) !== high || C.rank(b) !== low || a === b || (high === low && a > b)) return;
+        var suited = C.suit(a) === C.suit(b);
+        if ((code[2] === 's' && !suited) || (code[2] === 'o' && suited)) return;
+        if (free(a) && free(b)) out.push([a, b]);
+      });
+    });
+    return out;
+  }
+  function every(codes, known) {
+    return codes.reduce(function (all, code) { return all.concat(hands(code, known)); }, []);
+  }
+  /* combos: {'KK 88 33': 9} counts what is left once your cards and the board are gone */
+  function combos(run, stated) {
+    var known = run.table.players[0].hole.concat(run.table.board), out = {};
+    Object.keys(stated).forEach(function (codes) { out[codes] = every(codes.split(' '), known).length; });
+    return out;
+  }
+  /* equity: {vs: ['KK', 'AK'], is: 39} is your percentage against those hands; 2 points either way pass */
+  function equity(run, stated) {
+    var me = run.table.players[0], board = run.table.board;
+    var range = every(stated.vs, me.hole.concat(board)).map(function (cards) { return { cards: cards, w: 1 }; });
+    if (!range.length) throw new Error('no hand left in ' + stated.vs.join(' '));
+    var real = PC.equity.equity(me.hole, board, [range], { iterations: 40000, ms: 0, rand: C.rng(7) }) * 100;
+    return { vs: stated.vs, is: Math.abs(real - stated.is) <= 2 ? stated.is : Math.round(real) };
+  }
+
+  /* bet: the bet a decision talks about, when it is not one you are facing */
+  function facts(run, stated) {
     var t = run.table, me = t.players[0], flop = t.board.length >= 3;
     var toCall = !t.over && t.toAct === 0 ? t.legal().toCall : 0;
     var outs = flop ? E.draws(me.hole, t.board).outs.length : 0;
+    /* facing a bet, the pot before it is what was there without your call's worth */
+    var bet = stated.bet || toCall, pot = stated.bet ? t.pot() : t.pot() - toCall;
+    function share(of) { return bet ? Math.round(of * 100) : 0; }
+    var behind = t.players.filter(function (p, i) { return i && !p.out && !p.folded; }).map(function (p) { return p.stack; });
     return {
+      bet: stated.bet,
+      mdf: share(pot / (pot + bet)),
+      breakeven: share(bet / (pot + bet)),
+      bluffShare: share(bet / (pot + 2 * bet)),
+      spr: Math.round(Math.min(me.stack, Math.max.apply(null, behind)) / t.pot() * 10) / 10,
+      combos: stated.combos ? combos(run, stated.combos) : null,
+      equity: stated.equity ? equity(run, stated.equity) : null,
       hand: E.describe(me.hole, t.board),
       outs: outs,
       price: toCall ? Math.round(toCall / (t.pot() + toCall) * 100) : 0,
@@ -206,17 +258,44 @@
     var best = Math.max.apply(null, scores);
     return scores.map(function (v, i) { return v === best ? i : -1; }).filter(function (i) { return i >= 0; });
   }
-  test('there are six tracks of four lessons, each with two or more decisions', function () {
-    equal(PC.lesson.TRACKS.map(function (name) { return PC.lessons.filter(function (l) { return l.track === name; }).length; }), [4, 4, 4, 4, 4, 4]);
-    PC.lessons.forEach(function (l) {
-      var list = PC.lesson.decisions(l);
-      ok(list.length >= 2, l.id + ' has ' + list.length + ' decisions');
-      list.forEach(function (d) {
-        var sentences = d.why.split(/[.!?](?:\s|$)/).filter(Boolean).length;
-        ok(d.a >= 0 && d.a < d.choices.length, l.id + ': the answer is not one of the choices');
-        ok(sentences >= 2 && sentences <= 4, l.id + ': a reason of ' + sentences + ' sentences');
-      });
+  /* POC-9 plan: Novice and Intermediate hold the first 24 lessons, four to a track */
+  function inLevel(id) { return PC.lessons.filter(function (l) { return l.level === id; }); }
+  test('Novice and Intermediate hold twelve lessons each, in tracks of four', function () {
+    var sizes = PC.lesson.LEVELS.slice(0, 2).map(function (v) {
+      return v.tracks.map(function (name) { return inLevel(v.id).filter(function (l) { return l.track === name; }).length; });
     });
+    equal(sizes, [[4, 4, 4], [4, 4, 4]]);
+    equal(PC.lesson.LEVELS.map(function (v) { return v.id; }), ['novice', 'intermediate', 'advanced']);
+  });
+  /* saved progress is kept by lesson id */
+  test('the first 24 lessons keep their ids', function () {
+    equal(inLevel('novice').concat(inLevel('intermediate')).map(function (l) { return l.id; }),
+      ['showdown', 'seats', 'split', 'fullhand', 'ak-early', 'seven-two', 'eights', 'jt-suited', 'nut-flush', 'open-ended', 'paired', 'board-straight',
+        'flush-rock', 'flush-station', 'gutshot', 'oesd-small', 'read-rock', 'read-maniac', 'read-station', 'read-trapper', 'queens-ace', 'draw-maniac', 'set-station', 'river-bluff']);
+  });
+
+  /* What a lesson must be at its level. Returns what is wrong with it. */
+  function faults(l) {
+    var out = [], list = PC.lesson.decisions(l), advanced = l.level === 'advanced';
+    var big = (l.blinds || [5, 10])[1];
+    [].concat(l.stacks || 1000).forEach(function (s) {
+      if (s < 20 * big || s > 150 * big) out.push('a stack of ' + s / big + ' big blinds');
+    });
+    if (Array.isArray(l.stacks) && l.stacks.length !== l.holes.length) out.push('not one stack per seat');
+    if (advanced ? list.length < 3 || list.length > 5 : list.length < 2) out.push(list.length + ' decisions');
+    if (advanced && !list.some(function (d) {
+      return Object.keys(d.fact || {}).some(function (k) { return ['outs', 'chance', 'price', 'combos', 'mdf', 'breakeven', 'bluffShare', 'spr', 'equity'].indexOf(k) >= 0; });
+    })) out.push('no checked number');
+    list.forEach(function (d) {
+      var sentences = d.why.split(/[.!?](?:\s|$)/).filter(Boolean).length;
+      if (advanced ? d.choices.length !== 4 : d.choices.length !== 3) out.push(d.choices.length + ' choices');
+      if (!(d.a >= 0 && d.a < d.choices.length)) out.push('the answer is not one of the choices');
+      if (sentences < 2 || sentences > 4) out.push('a reason of ' + sentences + ' sentences');
+    });
+    return out;
+  }
+  test('every lesson has the decisions, choices and stacks its level asks for', function () {
+    PC.lessons.forEach(function (l) { equal(faults(l), [], l.id); });
   });
   test('every lesson plays through its script with no card dealt twice', function () {
     PC.lessons.forEach(function (l) {
@@ -230,27 +309,77 @@
       equal(PC.lesson.score(l, run.picks), PC.lesson.decisions(l).length, l.id);
     });
   });
-  test('stated hands, outs, odds and winners match the evaluator', function () {
-    var checked = 0;
-    PC.lessons.forEach(function (l) {
-      var run = new PC.lesson.Run(l);
-      while (!run.done()) {
-        var d = run.step();
-        if (d.q) {
-          var real = facts(run), text = d.q + ' ' + d.choices.join(' ') + ' ' + d.why;
-          Object.keys(d.fact || {}).forEach(function (k) {
-            equal(d.fact[k], k === 'winners' ? winners(run) : real[k], l.id + ' ' + k);
-            checked++;
-          });
-          /* a number of outs or a percentage in the words must be one the decision declares */
-          (text.match(/\d+ outs/g) || []).forEach(function (m) { equal(parseInt(m, 10), (d.fact || {}).outs, l.id + ' says ' + m); });
-          if (d.fact && d.fact.chance) ok(d.why.indexOf(d.fact.chance) >= 0 || /About/.test(d.choices[d.a]), l.id + ' does not say its chance');
-          run.answer(d.a);
-        }
-        run.next();
+  /* Plays a lesson, comparing everything it states with the table. */
+  function checkFacts(l) {
+    var run = new PC.lesson.Run(l), checked = 0;
+    while (!run.done()) {
+      var d = run.step();
+      if (d.q) {
+        var real = facts(run, d.fact || {}), text = d.q + ' ' + d.choices.join(' ') + ' ' + d.why;
+        Object.keys(d.fact || {}).forEach(function (k) {
+          equal(d.fact[k], k === 'winners' ? winners(run) : real[k], l.id + ' ' + k);
+          if (k !== 'bet') checked++;
+        });
+        /* a number of outs or a percentage in the words must be one the decision declares */
+        (text.match(/\d+ outs/g) || []).forEach(function (m) { equal(parseInt(m, 10), (d.fact || {}).outs, l.id + ' says ' + m); });
+        if (d.fact && d.fact.chance) ok(d.why.indexOf(d.fact.chance) >= 0 || /About/.test(d.choices[d.a]), l.id + ' does not say its chance');
+        run.answer(d.a);
       }
-    });
-    return checked + ' facts';
+      run.next();
+    }
+    return checked;
+  }
+  test('stated hands, outs, odds and winners match the evaluator', function () {
+    return PC.lessons.reduce(function (sum, l) { return sum + checkFacts(l); }, 0) + ' facts';
+  });
+
+  /* POC-9 plan's advanced format, on its own example: Moneymaker against Farha, 2003,
+     K-7 against Q-9 on 9-2-6-8, at $0.05/$0.10. Stacks and bet sizes here are not the televised ones. */
+  var deep = {
+    id: 'format', level: 'advanced', styles: ['shark'], button: 0, blinds: [5, 10], stacks: [1500, 1200],
+    holes: ['Ks 7h', 'Qs 9h'], board: '9s 2d 6s 8s 3h',
+    steps: ['0:r30', '1:c',
+      { q: 'You have king high on the flop. How many of the Q-9 hands like theirs are left?', choices: ['16', '12', '9', '6'], a: 1,
+        why: 'One nine is on the board. That leaves four queens and three nines.', fact: { combos: { Q9: 12 } } },
+      '1:k', '0:k', '1:k',
+      { q: 'The turn gives you a draw and Ava checks. A pot-size bet needs folds how often?', choices: ['25%', '33%', '50%', '67%'], a: 2,
+        why: 'You risk one pot to win one pot, so it must work half the time. Your own draw arrives 32.6% of the time.', fact: { bet: 60, breakeven: 50, mdf: 50, bluffShare: 33, spr: 19.5, outs: 15, chance: '32.6%', equity: { vs: ['Qs9h'], is: 39 } } },
+      '0:r60',
+      { q: 'You bet the pot. What is the stack-to-pot ratio now?', choices: ['9.8', '4.0', '19.5', '1.0'], a: 0,
+        why: 'The pot doubled and the shorter stack did not move. The ratio is that stack divided by the pot.', fact: { spr: 9.8 } }]
+  };
+  test('an advanced lesson with its own stacks has its numbers checked', function () {
+    equal(faults(deep), []);
+    var run = new PC.lesson.Run(deep);
+    equal([run.table.players[0].stack + run.table.players[0].committed, run.table.players[1].stack + run.table.players[1].committed], [1500, 1200]);
+    equal(checkFacts(deep), 9);
+  });
+  /* POC-9 plan: defend, break-even and bluff shares when facing a half-pot bet; set and AK combos on K-8-3 */
+  test('facing a half-pot bet and counting combos on K-8-3', function () {
+    var run = new PC.lesson.Run({ id: 'k83', styles: ['shark'], button: 0, holes: ['Ah Qh', 'Ks Jd'], board: 'Kd 8c 3s 4h 2d', steps: [] });
+    ['0:c', '1:k', '1:r10'].forEach(function (m) { run.move(m); });
+    var real = facts(run, { combos: { 'KK 88 33': 0, AK: 0, AA: 0, AKs: 0, AKo: 0 } });
+    equal([real.mdf, real.breakeven, real.bluffShare], [67, 33, 25]);
+    equal(real.combos, { 'KK 88 33': 9, AK: 9, AA: 3, AKs: 2, AKo: 7 });
+    equal(combos({ table: { players: [{ hole: h('7c 2d') }], board: h('Kd 8c 3s') } }, { AK: 0 }), { AK: 12 });
+  });
+  test('a stack outside 20 to 150 big blinds or a short advanced lesson is faulted', function () {
+    var bad = Object.assign({}, deep, { stacks: [190, 1510], steps: deep.steps.slice(0, 5) });
+    equal(faults(bad), ['a stack of 19 big blinds', 'a stack of 151 big blinds', '1 decisions']);
+  });
+  /* POC-9 plan: choices reshuffle on each try, and a saved pick names the choice, not its place */
+  test('choices are reshuffled on each try and picks name the written choice', function () {
+    var l = PC.lessons[0], rand = C.rng(3), first = {};
+    for (var i = 0; i < 60; i++) {
+      var run = new PC.lesson.Run(l, rand);
+      while (!run.step().q) run.next();
+      equal(run.order().slice().sort(), [0, 1, 2], 'every choice is shown once');
+      first[run.order()[0]] = true;
+      var shownFirst = run.order()[0];
+      run.answer(shownFirst);
+      equal(run.picks, [shownFirst]);
+    }
+    equal(Object.keys(first).sort(), ['0', '1', '2'], 'each choice leads on some try');
   });
   test('a half-answered lesson resumes at the next decision', function () {
     var l = PC.lessons.filter(function (x) { return x.id === 'draw-maniac'; })[0];

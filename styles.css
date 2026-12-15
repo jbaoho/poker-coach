@@ -18,6 +18,10 @@ p { margin: 8px 0; }
 .page { max-width: 640px; margin: 0 auto; padding: 16px; }
 .menu { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0; }
 .menu button { flex: 1 1 140px; padding: 14px; }
+.level { border-top: 1px solid var(--line); margin-top: 20px; }
+.level h2 { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-top: 14px; }
+.level h2 .mute { font-size: 13px; font-weight: 400; }
+.suggest { width: 100%; text-align: left; }
 .lessonlist { display: flex; flex-direction: column; gap: 6px; }
 .lessonlist button { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 2px 12px; text-align: left; }
 table { width: 100%; border-collapse: collapse; }

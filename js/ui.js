@@ -333,16 +333,37 @@
   /* ---------- lessons ---------- */
   function record(id) { return progress[id] || { picks: [], best: null }; }
 
+  function lessonButton(l) {
+    var r = record(l.id), n = L.decisions(l).length;
+    var going = r.picks.length && r.picks.length < n ? r.picks.length + ' of ' + n + ' answered' : '';
+    var best = r.best !== null ? 'Done · best ' + r.best + ' of ' + n : '';
+    return '<button data-do="lesson" data-arg="' + l.id + '"><b>' + esc(l.title) + '</b><span class="mute">' + ([best, going].filter(Boolean).join(' · ') || 'Not started') + '</span></button>';
+  }
+
+  /* A half-answered lesson comes first, then the first one not finished. */
+  function suggested(list) {
+    var open = list.filter(function (l) { return record(l.id).best === null; });
+    return open.filter(function (l) { return record(l.id).picks.length; })[0] || open[0];
+  }
+
   function lessonsHtml() {
-    var done = PC.lessons.filter(function (l) { return record(l.id).best !== null; }).length;
-    return '<div class="page"><button data-do="go" data-arg="home">Home</button><h1>Lessons</h1><p class="mute">' + done + ' of ' + PC.lessons.length + ' finished. Progress is saved in this browser.</p>' +
-      L.TRACKS.map(function (name) {
-        return '<h2>' + name + '</h2><div class="lessonlist">' + PC.lessons.filter(function (l) { return l.track === name; }).map(function (l) {
-          var r = record(l.id), n = L.decisions(l).length;
-          var going = r.picks.length && r.picks.length < n ? r.picks.length + ' of ' + n + ' answered' : '';
-          var best = r.best !== null ? 'Done · best ' + r.best + ' of ' + n : '';
-          return '<button data-do="lesson" data-arg="' + l.id + '"><b>' + esc(l.title) + '</b><span class="mute">' + ([best, going].filter(Boolean).join(' · ') || 'Not started') + '</span></button>';
-        }).join('') + '</div>';
+    var here = false; /* the first level with something left is the one to take */
+    return '<div class="page"><button data-do="go" data-arg="home">Home</button><h1>Lessons</h1><p class="mute">Every level is open. Progress is saved in this browser.</p>' +
+      L.LEVELS.map(function (level) {
+        var list = PC.lessons.filter(function (l) { return l.level === level.id; });
+        var done = list.filter(function (l) { return record(l.id).best !== null; }).length;
+        var next = suggested(list), main = next && !here;
+        if (main) here = true;
+        var html = '<section class="level" data-level="' + level.id + '"><h2><span>' + level.name + '</span>' +
+          (list.length ? '<span class="mute">' + done + ' of ' + list.length + ' done</span>' : '') + '</h2>';
+        if (!list.length) return html + '<p class="mute">No lessons at this level yet.</p></section>';
+        html += next
+          ? '<button class="suggest' + (main ? ' primary' : '') + '" data-do="lesson" data-arg="' + next.id + '">' + (main ? 'Suggested next: ' : 'Next here: ') + esc(next.title) + '</button>'
+          : '<p class="mute">All lessons at this level are done.</p>';
+        return html + level.tracks.map(function (name) {
+          var lessons = list.filter(function (l) { return l.track === name; });
+          return lessons.length ? '<h3>' + name + '</h3><div class="lessonlist">' + lessons.map(lessonButton).join('') + '</div>' : '';
+        }).join('') + '</section>';
       }).join('') + '</div>';
   }
 
@@ -374,7 +395,8 @@
 
   function lessonCoachHtml() {
     var l = run.lesson, all = L.decisions(l), step = run.step();
-    var html = '<h3>' + l.track + '</h3><h2>' + esc(l.title) + '</h2><p class="mute">' + teach(l.intro) + '</p>';
+    var level = L.LEVELS.filter(function (v) { return v.id === l.level; })[0];
+    var html = '<h3>' + level.name + ' · ' + l.track + '</h3><h2>' + esc(l.title) + '</h2><p class="mute">' + teach(l.intro) + '</p>';
     if (run.done()) {
       var i = PC.lessons.indexOf(l), after = PC.lessons[i + 1];
       return html + '<p id="score"><b>Lesson done: ' + L.score(l, run.picks) + ' of ' + all.length + ' right.</b></p><div class="choices">' +
@@ -385,9 +407,9 @@
     if (step.say) return html + '<p>' + teach(step.say) + '</p><button class="primary" data-do="onward">Continue</button>';
     var answered = run.picked !== null;
     html += '<h3>Decision ' + (all.indexOf(step) + 1) + ' of ' + all.length + '</h3><p>' + teach(step.q) + '</p><div class="choices">' +
-      step.choices.map(function (c, i) {
+      run.order().map(function (i) {
         var cls = answered && i === step.a ? 'right' : answered && i === run.picked ? 'wrong' : '';
-        return '<button class="' + cls + '" data-do="answer" data-arg="' + i + '"' + (answered ? ' disabled' : '') + '>' + esc(c) + '</button>';
+        return '<button class="' + cls + '" data-do="answer" data-arg="' + i + '"' + (answered ? ' disabled' : '') + '>' + esc(step.choices[i]) + '</button>';
       }).join('') + '</div>';
     if (answered) {
       html += '<p class="grade ' + (run.picked === step.a ? 'Good">Right' : 'Mistake">Not quite') + '</p><p>' + teach(step.why) + '</p><button class="primary" data-do="onward">Continue</button>';
