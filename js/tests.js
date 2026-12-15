@@ -764,6 +764,9 @@
     w.playOut();
     w.send(third, { t: 'leave' });
     var late = w.join(3);
+    /* a reconnect is when the dealer sends a seated player their cards again */
+    w.drop(late);
+    w.join(3);
     equal([late.client.table.you.seat, late.got.filter(function (m) { return m.t === 'cards'; })], [2, []]);
   });
 
