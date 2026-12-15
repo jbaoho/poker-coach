@@ -477,6 +477,350 @@
     equal([run.picks, run.table.street], [[0, 1], 3]);
   });
 
+  /* Friends' rooms: the approved plan "Play with friends" (POC-19), part 1, checks 2, 4, 5 and 6. */
+  var D = PC.deal, R = PC.room;
+
+  function ascii(text) { return new Uint8Array(text.split('').map(function (c) { return c.charCodeAt(0); })); }
+  /* FIPS 180-4's published SHA-256 examples */
+  test('SHA-256 gives the published digests', function () {
+    [['', 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'],
+      ['abc', 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'],
+      ['abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq', '248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1'],
+      [new Array(1000001).join('a'), 'cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0']
+    ].forEach(function (row) { equal(D.hex(D.sha256(ascii(row[0]))), row[1], row[0].length + ' bytes'); });
+  });
+  /* the decks were worked out by a separate implementation of the same stream and shuffle */
+  test('a fixed secret deals a typed deck, and player bytes change it', function () {
+    var secret = new Uint8Array(32).map(function (x, i) { return i; });
+    equal(D.deck(secret), h('Ac Ks 4s 3h Kc Qd 4h 4d 5s 2h 5h 7d 9c Qh Ad 6h 3c 5d Kh 5c Kd Jc 9d Jh 7c 4c 8c 2s Jd 8d Js 6c Qs Td 9h 3d 8h Th Ts Tc 6d 8s 2c 2d 7s 3s 9s 6s As Ah Qc 7h'));
+    equal(D.deck(secret, [new Uint8Array(16).fill(0xaa), new Uint8Array(16).fill(0xbb)]),
+      h('3c Ts 2h 4h 2s Qh 9d Ad 2c Qs 3d 4s 5d Js 7h 6h 4d 9h Jd Tc Kd 7s 9c Ah 6s 8s 7c 5s Ac 7d Kh Jh 3h Kc 8c 8h Jc Ks 3s Th 2d 5h 4c 6d 9s Qd 6c Qc Td As 8d 5c'));
+  });
+  /* rejection sampling: 2^32 leaves 48 over a multiple of 52, so those top words are not used */
+  test('a word past the last full multiple of 52 is thrown away', function () {
+    var list = [4294967295, 4294967248, 4294967247];
+    equal([D.below(function () { return list.shift(); }, 52), list], [51, []]);
+  });
+  /* Secrets are numbered, so the run repeats exactly. Each card should reach each place equally often.
+     For a whole-deck shuffle, the sum of (seen - due)^2 / due, times 51/52, is chi-square with 51 * 51
+     = 2601 degrees of freedom, whose 99% point is 2771.7. */
+  test('100,000 shuffles put each card in each place evenly, chi-square at 99%', function () {
+    var runs = 100000, counts = new Array(52 * 52).fill(0), secret = new Uint8Array(32), view = new DataView(secret.buffer);
+    for (var n = 0; n < runs; n++) {
+      view.setUint32(0, n);
+      D.deck(secret).forEach(function (card, place) { counts[place * 52 + card]++; });
+    }
+    var due = runs / 52;
+    var statistic = counts.reduce(function (sum, c) { return sum + (c - due) * (c - due) / due; }, 0) * 51 / 52;
+    ok(statistic < 2771.7, 'chi-square was ' + statistic.toFixed(1));
+    return 'chi-square ' + statistic.toFixed(1) + ', limit 2771.7';
+  });
+
+  function idOf(n) { return ('0' + n.toString(16)).slice(-2).repeat(16); }
+  var DEFAULTS = { seats: 6, buyIn: 1000, smallBlind: 5, bigBlind: 10, unit: 5 };
+  /* A room with real Dealer and Client code and a clock under the test's hand. The dealer is remade
+     from its stored state for every message, as a server that hibernates does. */
+  function friends(choices) {
+    var world = { now: 1000, state: null, queue: [], players: [] };
+    function copy(x) { return JSON.parse(JSON.stringify(x)); }
+    var io = {
+      now: function () { return world.now; },
+      random: C.rng(5),
+      bind: function (conn, id) { conn.id = id; },
+      reply: function (conn, m) { world.queue.push({ to: conn.player, m: copy(m) }); },
+      send: function (id, m) {
+        world.players.forEach(function (p) { if (p.conn && p.conn.id === id) world.queue.push({ to: p, m: copy(m) }); });
+      }
+    };
+    function dealer() { return new R.Dealer(world.state && copy(world.state), io); }
+    function keep(d) { world.state = d.state && copy(d.state); }
+    world.pump = function () {
+      while (world.queue.length) {
+        var item = world.queue.shift();
+        if (item.from) {
+          if (item.from !== item.player.conn) continue;
+          var d = dealer();
+          d.receive(item.from, item.m);
+          keep(d);
+        } else {
+          item.to.got.push(item.m);
+          item.to.client.receive(item.m);
+        }
+      }
+    };
+    world.join = function (n, more) {
+      var p = world.players[n] || { n: n, id: idOf(n + 1), got: [], events: [] };
+      world.players[n] = p;
+      p.conn = { player: p };
+      var conn = p.conn;
+      p.client = new R.Client(Object.assign({
+        id: p.id, name: 'P' + n, character: null,
+        send: function (m) { world.queue.push({ from: conn, player: p, m: copy(m) }); },
+        on: function (e) { p.events.push(e); }
+      }, more));
+      p.client.open();
+      world.pump();
+      return p;
+    };
+    world.send = function (p, m) { p.client.options.send(m); world.pump(); };
+    world.drop = function (p) {
+      p.conn = null;
+      var d = dealer();
+      d.disconnect(p.id);
+      keep(d);
+      world.pump();
+    };
+    /* moves the clock to the dealer's next deadline and lets it act */
+    world.tick = function () {
+      var d = dealer(), at = d.nextAlarm();
+      ok(at !== null, 'the dealer is waiting for nothing');
+      world.now = Math.max(world.now, at);
+      var said = d.alarm();
+      keep(d);
+      world.pump();
+      return said;
+    };
+    world.hand = function () { return world.state.hand; };
+    world.actor = function () {
+      var hand = world.hand(), seat = world.state.seats[hand.seats[hand.table.toAct]];
+      return world.players.filter(function (p) { return p.id === seat.id; })[0];
+    };
+    world.act = function (p, action) {
+      world.send(p, { t: 'act', hand: world.hand().no, n: world.hand().table.log.length, action: action });
+    };
+    /* everyone checks or calls, or jams when told to, until the hand is over */
+    world.playOut = function (jam) {
+      for (var guard = 0; world.hand().phase !== 'over' && guard < 200; guard++) {
+        if (world.hand().phase === 'shuffle') { world.tick(); continue; }
+        var p = world.actor();
+        if (!p || !p.conn) { world.tick(); continue; }
+        var table = p.client.table.hand.legal;
+        world.act(p, jam && table.canRaise ? { type: 'raise', to: table.maxTo } : { type: table.canCheck ? 'check' : 'call' });
+      }
+    };
+    world.host = world.join(0, { create: Object.assign({}, DEFAULTS, choices) });
+    return world;
+  }
+  function last(list, type) { return list.filter(function (m) { return m.t === type; }).pop(); }
+  function errors(p) { return p.got.filter(function (m) { return m.t === 'error'; }).map(function (m) { return m.code; }); }
+
+  test('ten players get only their own cards, and no one is told another player\'s browser id', function () {
+    var w = friends({ seats: 10 });
+    for (var n = 1; n < 10; n++) w.join(n);
+    var dealt = [];
+    w.send(w.host, { t: 'start' });
+    for (var hand = 0; hand < 20; hand++) {
+      w.players.forEach(function (p) { if (w.state.seats[p.n].stack === 0) w.send(p, { t: 'rebuy' }); });
+      if (hand) w.send(w.host, { t: 'start' });
+      equal(w.hand().no, hand + 1);
+      w.playOut(hand % 4 === 3);
+      var table = w.hand().table;
+      w.hand().seats.forEach(function (seat, at) { dealt[seat] = table.players[at].hole; });
+      w.players.forEach(function (p) {
+        var mine = p.got.filter(function (m) { return m.t === 'cards' && m.hand === hand + 1; });
+        if (w.hand().seats.indexOf(p.n) < 0) return equal(mine, [], 'not dealt in');
+        equal(mine.map(function (m) { return [m.seat, m.cards]; }), [[p.n, dealt[p.n]]], 'seat ' + p.n + ' hand ' + (hand + 1));
+      });
+    }
+    w.players.forEach(function (p) {
+      p.got.forEach(function (m) {
+        var text = JSON.stringify(m);
+        w.players.forEach(function (q) { ok(q === p || text.indexOf(q.id) < 0, 'seat ' + p.n + ' was told the id of seat ' + q.n); });
+        if (m.t !== 'table' || !m.hand) return;
+        ok(!/"(hole|deck|secret|bytes)"/.test(text), 'a table message holds hidden data');
+        if (m.hand.phase !== 'over') equal(m.hand.shown || {}, {}, 'cards shown during a hand');
+        else Object.keys(m.hand.shown).forEach(function (seat) { ok(!m.hand.players[seat].folded, 'a folded hand was shown'); });
+      });
+    });
+  });
+
+  test('every app finds the deck matches, and a changed reveal does not', function () {
+    var w = friends({});
+    var other = w.join(1), third = w.join(2);
+    w.send(w.host, { t: 'start' });
+    w.playOut();
+    var reveal = last(w.host.got, 'reveal'), seen = w.host.client.hands[1];
+    w.players.forEach(function (p) {
+      equal(p.events.filter(function (e) { return e.t === 'check'; }).map(function (e) { return e.text; }), ['Deck check: matches'], 'seat ' + p.n);
+    });
+    equal(Object.keys(reveal.bytes), ['0', '1', '2'], 'every player added bytes');
+    function flip(text) { return (text[0] === '0' ? '1' : '0') + text.slice(1); }
+    function verdict(changes) {
+      var copy = Object.assign(JSON.parse(JSON.stringify(reveal)), changes);
+      w.host.client.receive(copy);
+      return last(w.host.events, 'check');
+    }
+    equal(verdict({ secret: flip(reveal.secret) }).why, 'the secret is not the one behind the fingerprint');
+    equal(verdict({ bytes: Object.assign({}, reveal.bytes, { 0: flip(reveal.bytes[0]) }) }).why, 'your random bytes were left out');
+    equal(verdict({ bytes: Object.assign({}, reveal.bytes, { 1: flip(reveal.bytes[1]) }) }).text, 'Deck check: does not match');
+    var board = seen.board;
+    seen.board = [board[1], board[0]].concat(board.slice(2));
+    equal(verdict({}).why, 'the cards are not the ones this deck deals');
+    seen.board = board;
+    equal(verdict({}).text, 'Deck check: matches');
+  });
+
+  /* the captain: hints at the friends' table are the host's toggle, chosen when the room is made */
+  test('the host\'s hints and clock choices reach every player and stay as made', function () {
+    [[{ hints: false, clock: 0 }, false, 0], [{ hints: true, clock: 60 }, true, 60], [{}, true, 45]].forEach(function (row) {
+      var w = friends(row[0]);
+      /* a later player asking for something else changes nothing */
+      var guest = w.join(1, { create: undefined });
+      equal([guest.client.table.settings.hints, guest.client.table.settings.clock], [row[1], row[2]]);
+      var intruder = w.join(2, { create: Object.assign({}, DEFAULTS, { hints: !row[1] }) });
+      equal([errors(intruder), w.state.settings.hints], [['taken'], row[1]]);
+    });
+  });
+
+  test('a room takes its own seat count, and bad codes and settings are refused', function () {
+    var w = friends({ seats: 2 });
+    w.join(1);
+    equal(errors(w.join(2)), ['room-full']);
+    equal(R.cleanSettings(Object.assign({}, DEFAULTS, { seats: 11 })), null);
+    equal(R.cleanSettings(Object.assign({}, DEFAULTS, { clock: 20 })), null);
+    equal(R.cleanSettings(DEFAULTS), { seats: 6, buyIn: 1000, smallBlind: 5, bigBlind: 10, unit: 5, clock: 45, hints: true, bots: false });
+    equal(R.codeFromHash('#room=k7qf2m'), 'K7QF2M');
+    equal([R.codeFromHash('#room=K7QF2'), R.codeFromHash('#room=K7QF20'), R.codeFromHash('')], ['', '', '']);
+    equal(R.link('K7QF2M', 'https://example.test/app/#x'), 'https://example.test/app/#room=K7QF2M');
+    ok(/^[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{6}$/.test(R.newCode()), 'a new code uses the plain alphabet');
+    var nowhere = new R.Dealer(null, { reply: function (conn, m) { conn.said = m.code; } }), conn = {};
+    nowhere.receive(conn, { t: 'hello', id: idOf(9), name: 'x' });
+    equal([conn.said, nowhere.state], ['no-room', null]);
+  });
+
+  test('bots fill the empty seats only when the host asks, and make way for a friend', function () {
+    var w = friends({ seats: 4 });
+    w.send(w.host, { t: 'start' });
+    equal([errors(w.host), w.state.seats.filter(Boolean).length], [['need-two'], 1]);
+    w = friends({ seats: 4, bots: true });
+    w.send(w.host, { t: 'start' });
+    equal(w.state.seats.map(function (s) { return !!s.bot; }), [false, true, true, true]);
+    var friend = w.join(1);
+    equal([friend.client.table.you.seat, w.state.seats[1].pending], [-1, friend.id], 'waits while the bot plays the hand');
+    w.playOut();
+    equal([w.state.seats[1].id, friend.client.table.you.seat], [friend.id, 1]);
+  });
+
+  test('a dropped player is checked or folded and returns to the same seat and cards', function () {
+    var w = friends({ clock: 0 });
+    w.join(1);
+    w.join(2);
+    w.send(w.host, { t: 'start' });
+    var away = w.actor(), mine = last(away.got, 'cards').cards, seat = away.client.table.you.seat;
+    w.drop(away);
+    var since = w.now;
+    w.tick();
+    equal([w.now - since, w.hand().table.log[0].type, w.hand().table.log[0].seat], [5000, 'fold', w.hand().seats.indexOf(seat)]);
+    var back = w.join(away.n);
+    equal([back.client.table.you.seat, last(back.got, 'cards').cards, w.state.seats.filter(Boolean).length], [seat, mine, 3]);
+  });
+
+  test('when the clock runs out the player checks if free, and otherwise folds', function () {
+    var w = friends({ clock: 30 });
+    w.join(1);
+    w.send(w.host, { t: 'start' });
+    var start = w.now;
+    w.tick(); /* the small blind owes 5 cents */
+    equal([w.now - start, w.hand().table.log[0].type, w.hand().phase], [30000, 'fold', 'over']);
+    w.send(w.host, { t: 'start' });
+    w.act(w.actor(), { type: 'call' });
+    w.tick();
+    equal(w.hand().table.log[1].type, 'check');
+  });
+
+  test('a move from the wrong player, a stale move or a bad size is refused', function () {
+    var w = friends({});
+    w.join(1);
+    w.send(w.host, { t: 'start' });
+    var actor = w.actor(), idle = w.players[1 - actor.n];
+    w.act(idle, { type: 'fold' });
+    w.send(actor, { t: 'act', hand: 1, n: 4, action: { type: 'fold' } });
+    w.act(actor, { type: 'raise', to: 'lots' });
+    w.act(actor, { type: 'check' });
+    equal([errors(idle), errors(actor), w.hand().table.log], [['bad-action'], ['bad-action', 'bad-action', 'bad-action'], []]);
+  });
+
+  test('a busted player rebuys between hands, and only the host removes players', function () {
+    var w = friends({});
+    var two = w.join(1), three = w.join(2);
+    w.send(w.host, { t: 'start' });
+    w.state.seats[2].stack = 0; /* as after losing everything */
+    w.playOut();
+    w.state.seats[2].stack = 0;
+    w.send(three, { t: 'rebuy' });
+    equal(w.state.seats[2].stack, 1000);
+    w.send(two, { t: 'remove', seat: 2 });
+    equal([errors(two), !!w.state.seats[2]], [['not-host'], true]);
+    w.send(w.host, { t: 'remove', seat: 2 });
+    equal([errors(three), w.state.seats[2]], [['removed'], null]);
+  });
+
+  /* plan: each player gets only their own cards, also when a seat changes hands */
+  test('someone taking a seat after a hand is not sent the cards dealt to it', function () {
+    var w = friends({});
+    w.join(1);
+    var third = w.join(2);
+    w.send(w.host, { t: 'start' });
+    w.playOut();
+    w.send(third, { t: 'leave' });
+    var late = w.join(3);
+    equal([late.client.table.you.seat, late.got.filter(function (m) { return m.t === 'cards'; })], [2, []]);
+  });
+
+  test('a removed player cannot undo it, and a reconnect does not seat them again', function () {
+    var w = friends({});
+    var two = w.join(1);
+    w.join(2);
+    w.send(w.host, { t: 'start' });
+    w.send(w.host, { t: 'remove', seat: 1 });
+    w.send(two, { t: 'sit' });
+    w.playOut();
+    equal(w.state.seats[1], null);
+    w.drop(two);
+    two.conn = { player: two };
+    var conn = two.conn;
+    two.client.options.send = function (m) { w.queue.push({ from: conn, player: two, m: m }); };
+    two.client.open();
+    w.pump();
+    equal(w.state.seats[1], null);
+  });
+
+  test('the host removing an unreadable seat changes nothing', function () {
+    var w = friends({});
+    w.send(w.host, { t: 'remove', seat: 'length' });
+    equal(w.state.seats.length, 6);
+  });
+
+  test('blinds that put both players all-in still deal the cards before the reveal', function () {
+    var w = friends({});
+    var two = w.join(1);
+    w.state.seats[0].stack = 5;
+    w.state.seats[1].stack = 5;
+    w.send(w.host, { t: 'start' });
+    w.playOut();
+    [w.host, two].forEach(function (p) { equal(last(p.events, 'check').text, 'Deck check: matches'); });
+  });
+
+  test('a room waits 30 minutes after the last player leaves, then keeps nothing', function () {
+    var w = friends({});
+    var two = w.join(1);
+    w.drop(two);
+    w.drop(w.host);
+    var since = w.now;
+    equal(w.tick(), 'close');
+    equal([w.now - since, w.state], [30 * 60 * 1000, null]);
+  });
+
+  /* plan: the preview's characters, saved as they are picked; bots keep fixed ones */
+  test('a character spec is kept whole, and its name cannot add markup', function () {
+    var spec = { skin: 4, hair: 1, hairColor: 0, eyes: 5, mouth: 3, outfit: 1, outfitColor: 0, extra: 1, back: 1 };
+    equal(PC.chibi.clean(spec), spec);
+    equal(PC.chibi.clean({ hair: 99, eyes: '1' }), PC.chibi.DEFAULT);
+    var box = PC.chibi.svg(spec, 40, '"><img src=x>');
+    ok(box.indexOf('<img') < 0 && box.indexOf('aria-label="&quot;&gt;&lt;img src=x&gt;"') > 0, box.slice(0, 200));
+    equal(PC.chibi.BOTS.length, B.NAMES.length + 1, 'a look for every bot a ten-seat room can hold');
+  });
+
   PC.tests = {
     list: tests, simulate: simulate,
     run: function (only) {

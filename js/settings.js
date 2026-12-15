@@ -96,6 +96,8 @@
     loadStats: function () { return Object.assign({ hands: 0, moves: 0, good: 0, net: 0 }, read('stats', {})); },
     saveStats: function (s) { write('stats', s); },
     loadLessons: function () { return read('lessons', {}); },
-    saveLessons: function (s) { write('lessons', s); }
+    saveLessons: function (s) { write('lessons', s); },
+    loadCharacter: function () { return read('character', null); },
+    saveCharacter: function (s) { write('character', s); }
   };
 })(window.PC = window.PC || {});
