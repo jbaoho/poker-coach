@@ -30,6 +30,82 @@
 
   function strengthName(q) { return q <= 0.05 ? 'Premium' : q <= 0.15 ? 'Strong' : q <= 0.35 ? 'Playable' : 'Weak'; }
 
+  /* ---------- reading a player's type ---------- */
+  /* Below these a player is tight (share of hands played) or passive (bets and raises
+     against calls and folds after the flop; checks are not counted). */
+  var TIGHT = 0.30, PASSIVE = 0.35;
+  var MIN_HANDS = 25, MAX_HANDS = 60, CLEAR = 9;
+  /* How often each type does each thing, measured from the bots over 20,000 hands.
+     Per hand before the flop: folded (or checked the big blind), called, raised.
+     After the flop: bet when checked to; then fold, call, raise when facing a bet. */
+  var HABITS = {
+    rock: { pre: [0.884, 0.063, 0.053], bet: 0.19, face: [0.54, 0.425, 0.035] },
+    shark: { pre: [0.735, 0.066, 0.199], bet: 0.54, face: [0.465, 0.447, 0.088] },
+    station: { pre: [0.555, 0.408, 0.037], bet: 0.134, face: [0.275, 0.713, 0.012] },
+    maniac: { pre: [0.392, 0.215, 0.393], bet: 0.724, face: [0.265, 0.515, 0.22] }
+  };
+
+  function newSeen() { return { hands: 0, played: 0, raised: 0, bet: 0, check: 0, raise: 0, call: 0, fold: 0 }; }
+
+  /* Adds one finished hand's moves by this seat. */
+  function observe(seen, log, seat) {
+    var played = false, raised = false;
+    log.forEach(function (e) {
+      if (e.seat !== seat) return;
+      if (e.street === 0) {
+        if (e.type === 'call' || e.type === 'raise') played = true;
+        if (e.type === 'raise') raised = true;
+      } else if (e.toCall === 0) seen[e.type === 'check' ? 'check' : 'bet']++;
+      else seen[e.type]++;
+    });
+    seen.hands++;
+    if (played) seen.played++;
+    if (raised) seen.raised++;
+  }
+
+  /* What the moves seen say: the two grid shares, the likeliest type and how far ahead it is. */
+  function read(seen) {
+    var scores = B.ORDER.map(function (id) {
+      var h = HABITS[id];
+      var log = (seen.hands - seen.played) * Math.log(h.pre[0]) + (seen.played - seen.raised) * Math.log(h.pre[1]) + seen.raised * Math.log(h.pre[2]) +
+        seen.bet * Math.log(h.bet) + seen.check * Math.log(1 - h.bet) +
+        seen.fold * Math.log(h.face[0]) + seen.call * Math.log(h.face[1]) + seen.raise * Math.log(h.face[2]);
+      return { id: id, log: log };
+    }).sort(function (a, b) { return b.log - a.log; });
+    var ratio = Math.exp(scores[0].log - scores[1].log);
+    var acted = seen.bet + seen.raise + seen.call + seen.fold;
+    return {
+      playShare: seen.hands ? seen.played / seen.hands : null,
+      aggShare: acted ? (seen.bet + seen.raise) / acted : null,
+      lead: scores[0].id, ratio: ratio,
+      state: seen.hands >= MAX_HANDS || (seen.hands >= MIN_HANDS && ratio >= CLEAR) ? 'clear' : seen.hands < MIN_HANDS ? 'early' : 'leaning'
+    };
+  }
+
+  function evidence(seen) {
+    return 'played ' + seen.played + ' of ' + seen.hands + ' hands and raised ' + seen.raised + ' before the flop; after it, bet or raised ' +
+      (seen.bet + seen.raise) + ', called ' + seen.call + ', folded ' + seen.fold;
+  }
+
+  /* ---------- what the coach may use ---------- */
+  /* The type the coach reasons with: the real one once known, else the player's guess, else null. */
+  function believed(t, seat, ctx) {
+    if (ctx.known && ctx.known(seat)) return t.players[seat].style;
+    return (ctx.guess && ctx.guess(seat)) || null;
+  }
+  /* Says what stands in for each hidden type. */
+  function basis(t, seats, ctx) {
+    var guessed = [], unknown = [];
+    seats.forEach(function (s) {
+      if (ctx.known && ctx.known(s)) return;
+      var g = believed(t, s, ctx);
+      if (g) guessed.push(t.players[s].name + ' is a ' + B.STYLES[g].label);
+      else unknown.push(t.players[s].name);
+    });
+    return (guessed.length ? ' This uses your guess that ' + guessed.join(' and ') + '.' : '') +
+      (unknown.length ? ' With no guess for ' + unknown.join(' and ') + ', I weigh all four types evenly.' : '');
+  }
+
   /* The style's name once the player may know it; otherwise only the player's name. */
   function who(t, seat, ctx) {
     var p = t.players[seat];
@@ -38,27 +114,30 @@
   function habit(t, seat, ctx) {
     var p = t.players[seat];
     if (ctx.known && ctx.known(seat)) return B.STYLES[p.style].blurb;
+    var g = believed(t, seat, ctx);
+    if (g) return 'You guess ' + p.name + ' is a ' + B.STYLES[g].label + '. ' + B.STYLES[g].blurb;
     var st = ctx.seen && ctx.seen(seat);
     return st && st.hands ? 'So far ' + p.name + ' has put money in before the flop in ' + st.played + ' of ' + st.hands + ' hands and raised ' + st.raised + '.'
-      : 'You have not watched ' + p.name + ' long enough to know their style.';
+      : 'You have not watched ' + p.name + ' long enough to know their type.';
   }
 
   /* Equity against what each live opponent's moves say they hold. */
-  function odds(t, hero, opts) {
+  function odds(t, hero, ctx) {
     var p = t.players[hero], known = p.hole.concat(t.board);
     var seats = live(t, hero);
-    var ranges = seats.map(function (s) { return B.rangeFor(t, s, known); });
-    var eq = seats.length ? PC.equity.equity(p.hole, t.board, ranges, { ms: 120, iterations: 3000, rand: opts && opts.rand }) : 1;
+    var ranges = seats.map(function (s) { return B.rangeFor(t, s, known, believed(t, s, ctx)); });
+    var eq = seats.length ? PC.equity.equity(p.hole, t.board, ranges, { ms: 120, iterations: 3000, rand: ctx.rand }) : 1;
     return { equity: eq, ranges: ranges, seats: seats };
   }
 
-  var CALL_VS = { rock: 0.06, shark: 0.12, station: 0.12, maniac: 0.28, trapper: 0.09 };
+  var CALL_VS = { rock: 0.06, shark: 0.12, station: 0.12, maniac: 0.28 };
   var OPEN = { early: 0.12, middle: 0.18, late: 0.3, blinds: 0.18 };
 
   /* What the coach would do here. best is one move; ok lists moves that are also fine. */
   function advise(t, hero, ctx) {
     /* one answer per decision, so the quiz, the hint and the grade never disagree */
-    var key = [t.players[hero].hole.join(), t.board.join(), t.log.length].join('|');
+    var key = [t.players[hero].hole.join(), t.board.join(), t.log.length,
+      live(t, hero).map(function (s) { return believed(t, s, ctx); }).join()].join('|');
     if (!t.advice || t.advice.key !== key) t.advice = { key: key, value: work(t, hero, ctx) };
     return t.advice.value;
   }
@@ -67,7 +146,8 @@
     var p = t.players[hero], L = t.legal(), o = odds(t, hero, ctx);
     var price = L.toCall ? L.toCall / (t.pot() + L.toCall) : 0;
     var a = { equity: o.equity, price: price, toCall: L.toCall, best: 'check', ok: [], why: '', odds: o };
-    var hasStation = o.seats.some(function (s) { return t.players[s].style === 'station'; });
+    var stations = o.seats.filter(function (s) { return believed(t, s, ctx) === 'station'; });
+    var hasStation = stations.length > 0;
     var handName = E.describe(p.hole, t.board);
     if (t.street === 0) {
       var q = B.percentile(p.hole), pos = position(t, hero);
@@ -88,7 +168,9 @@
         }
         return a;
       }
-      var style = t.players[raiser.seat].style, cut = CALL_VS[style] / (raiser.raises > 0 ? 2 : 1);
+      var style = believed(t, raiser.seat, ctx);
+      var vs = style ? CALL_VS[style] : B.ORDER.reduce(function (sum, id) { return sum + CALL_VS[id]; }, 0) / B.ORDER.length;
+      var cut = vs / (raiser.raises > 0 ? 2 : 1);
       var pair = C.rank(p.hole[0]) === C.rank(p.hole[1]);
       var setMine = pair && L.toCall <= p.stack / 12;
       a.best = q <= 0.035 ? 'raise' : q <= cut || setMine ? 'call' : 'fold';
@@ -97,7 +179,7 @@
       if (q <= cut + 0.06) a.ok.push('call');
       if (q > cut * 0.6 && q > 0.07) a.ok.push('fold');
       a.why = rank + ' You are facing a raise from ' + who(t, raiser.seat, ctx) + '. ' +
-        (setMine && q > cut ? 'A small pair can call cheaply to hit three of a kind (about 1 time in 8), and fold if it misses.' : habit(t, raiser.seat, ctx));
+        (setMine && q > cut ? 'A small pair can call cheaply to hit three of a kind (about 1 time in 8), and fold if it misses.' : habit(t, raiser.seat, ctx)) + basis(t, [raiser.seat], ctx);
       return a;
     }
     var cls = B.classify(p.hole, t.board), outs = E.draws(p.hole, t.board).outs.length;
@@ -124,7 +206,13 @@
       if ((cls === 'draw' || cls === 'medium') && !hasStation) a.ok.push('raise');
       a.why = chance + (o.equity >= 0.45 ? ' That is not far enough ahead to bet for value, so check.' : ' Betting mostly gets called by better hands, so check.');
     }
+    a.why += basis(t, o.seats, ctx);
     a.bluff = hasStation && (cls === 'air' || (t.street === 3 && cls === 'draw') || (cls !== 'draw' && o.equity < 0.25));
+    if (a.bluff) {
+      var shown = stations.some(function (s) { return ctx.known && ctx.known(s); });
+      a.bluffWhy = shown ? 'A Station is still in the hand and calls with almost anything, so a bluff cannot work.'
+        : 'You guess ' + t.players[stations[0]].name + ' is a Station, who would call with almost anything, so a bluff is unlikely to work.';
+    }
     a.cls = cls; a.outs = outs;
     return a;
   }
@@ -133,7 +221,7 @@
     var move = type === 'bet' ? 'raise' : type;
     var said = { fold: 'fold', check: 'check', call: 'call', raise: 'bet or raise' }[advice.best];
     if (move === 'raise' && advice.bluff) {
-      return { grade: 'Mistake', reason: 'A Station is still in the hand and calls with almost anything, so a bluff cannot work. Save the bet for a hand that beats what they call with.' };
+      return { grade: 'Mistake', reason: advice.bluffWhy + ' Save the bet for a hand that beats what they call with.' };
     }
     if (move === 'fold' && advice.toCall === 0) {
       return { grade: 'Mistake', reason: 'Checking was free. Never fold when you can see the next card for nothing.' };
@@ -169,7 +257,7 @@
   function readQuestion(t, hero, ctx, key) {
     var bet = lastAggressor(t, hero);
     if (!bet) return null;
-    var p = t.players[hero], range = B.rangeFor(t, bet.seat, p.hole.concat(t.board));
+    var p = t.players[hero], range = B.rangeFor(t, bet.seat, p.hole.concat(t.board), believed(t, bet.seat, ctx));
     var total = 0, mass, answer, choices, why;
     range.forEach(function (r) { total += r.w; });
     if (t.street === 0) {
@@ -177,14 +265,14 @@
       range.forEach(function (r) { var q = B.percentile(r.cards); mass[q <= 0.08 ? 0 : q <= 0.25 ? 1 : 2] += r.w / total; });
       choices = PRE_READS;
       answer = mass[0] > 0.45 ? 0 : mass[0] + mass[1] > 0.6 ? 1 : 2;
-      why = habit(t, bet.seat, ctx);
+      why = habit(t, bet.seat, ctx) + basis(t, [bet.seat], ctx);
     } else {
       mass = [0, 0, 0, 0, 0];
       range.forEach(function (r) { mass[READ_OF[B.classify(r.cards, t.board)]] += r.w / total; });
       choices = t.street === 3 ? READS.filter(function (x) { return x !== 'A draw'; }) : READS;
       answer = mass.indexOf(Math.max.apply(null, mass));
       why = SIZE_WORDS[B.sizeBucket(bet.sizeOfPot)] + ' ' + habit(t, bet.seat, ctx) + ' My estimate: ' +
-        READS.map(function (name, i) { return mass[i] >= 0.05 ? name.toLowerCase() + ' ' + pct(mass[i]) : ''; }).filter(Boolean).join(', ') + '.';
+        READS.map(function (name, i) { return mass[i] >= 0.05 ? name.toLowerCase() + ' ' + pct(mass[i]) : ''; }).filter(Boolean).join(', ') + '.' + basis(t, [bet.seat], ctx);
     }
     var label = t.street === 0 ? PRE_READS[answer] : READS[answer];
     var verb = t.street === 0 ? 'raised' : bet.type === 'bet' ? 'bet' : 'raised';
@@ -248,7 +336,7 @@
         'Divide the call by the pot plus the call.'));
       var worth = advice.best !== 'fold';
       out.push(question(facing + 'worth', 'Is your chance of winning worth that price?', ['Yes, carry on', 'No, fold'], worth ? 'Yes, carry on' : 'No, fold',
-        'You win about ' + pct(advice.equity) + ' against their likely hands and need ' + price + '%.', 'Compare your chance of winning with the price.'));
+        'You win about ' + pct(advice.equity) + ' against their likely hands and need ' + price + '%.' + basis(t, advice.odds.seats, ctx), 'Compare your chance of winning with the price.'));
     }
     if (s === 3) {
       var nuts = E.nuts(board);
@@ -284,5 +372,6 @@
     value: 'A value bet is one that worse hands will call.'
   };
 
-  PC.coach = { questions: questions, advise: advise, grade: grade, position: position, strengthName: strengthName, GLOSSARY: GLOSSARY, odds: odds };
+  PC.coach = { questions: questions, advise: advise, grade: grade, position: position, strengthName: strengthName, GLOSSARY: GLOSSARY, odds: odds,
+    TIGHT: TIGHT, PASSIVE: PASSIVE, newSeen: newSeen, observe: observe, read: read, evidence: evidence };
 })(window.PC = window.PC || {});

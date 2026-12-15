@@ -1,4 +1,4 @@
-/* The five play styles. Each is a policy: odds for every move from a given spot.
+/* The four play styles. Each is a policy: odds for every move from a given spot.
    Bots draw from it; the coach reads it backwards to guess what a bettor holds. */
 (function (PC) {
   'use strict';
@@ -6,18 +6,16 @@
 
   /* open/limp are top fractions of starting hands; callRaise is the fraction that calls a raise. */
   var STYLES = {
-    rock: { label: 'Rock', vpip: 12, pfr: 8, open: 0.09, limp: 0.135, callRaise: 0.085,
+    rock: { label: 'Rock', vpip: 12, pfr: 8, open: 0.086, limp: 0.126, callRaise: 0.085,
       blurb: 'Plays few hands and rarely bets. A big bet from a Rock means a big hand.' },
-    shark: { label: 'Shark', vpip: 22, pfr: 18, open: 0.215, limp: 0.245, callRaise: 0.14,
+    shark: { label: 'Shark', vpip: 22, pfr: 18, open: 0.3, limp: 0.305, callRaise: 0.14,
       blurb: 'Plays good hands, bets them, and bluffs now and then. Respect its raises.' },
     station: { label: 'Station', vpip: 45, pfr: 5, open: 0.055, limp: 0.52, callRaise: 0.42,
       blurb: 'Calls with almost anything and rarely raises. Do not bluff it; bet your good hands.' },
-    maniac: { label: 'Maniac', vpip: 60, pfr: 40, open: 0.44, limp: 0.69, callRaise: 0.52,
-      blurb: 'Bets and raises with almost anything. Call it down with decent hands.' },
-    trapper: { label: 'Trapper', vpip: 25, pfr: 12, open: 0.13, limp: 0.29, callRaise: 0.195,
-      blurb: 'Checks strong hands and raises later. A check from a Trapper is not always weak.' }
+    maniac: { label: 'Maniac', vpip: 60, pfr: 40, open: 0.55, limp: 0.69, callRaise: 0.52,
+      blurb: 'Bets and raises with almost anything. Call it down with decent hands.' }
   };
-  var ORDER = ['rock', 'shark', 'station', 'maniac', 'trapper'];
+  var ORDER = ['rock', 'shark', 'station', 'maniac'];
 
   /* Starting hands ranked by the Chen formula; percentile 0 is the best. */
   function chen(a, b) {
@@ -107,13 +105,13 @@
   /* For each hand class: chance to bet when checked to, size mix, and [fold, raise] facing a bet. */
   var POST = {
     rock: {
-      monster: { bet: 0.75, size: [0, 0.3, 0.7], face: [0, 0.4] }, strong: { bet: 0.55, size: [0.1, 0.75, 0.15], face: [0.15, 0.03] },
-      medium: { bet: 0.12, size: [0.8, 0.2, 0], face: [0.65, 0] }, draw: { bet: 0.1, size: [0.7, 0.3, 0], face: [0.6, 0] },
+      monster: { bet: 0.75, size: [0, 0.3, 0.7], face: [0, 0.4] }, strong: { bet: 0.4, size: [0.1, 0.75, 0.15], face: [0.15, 0.03] },
+      medium: { bet: 0.06, size: [0.8, 0.2, 0], face: [0.65, 0] }, draw: { bet: 0.06, size: [0.7, 0.3, 0], face: [0.6, 0] },
       air: { bet: 0.02, size: [1, 0, 0], face: [0.95, 0] } },
     shark: {
       monster: { bet: 0.85, size: [0.05, 0.6, 0.35], face: [0, 0.55] }, strong: { bet: 0.8, size: [0.1, 0.8, 0.1], face: [0.12, 0.1] },
-      medium: { bet: 0.3, size: [0.7, 0.3, 0], face: [0.5, 0.02] }, draw: { bet: 0.55, size: [0.2, 0.7, 0.1], face: [0.3, 0.15] },
-      air: { bet: 0.22, size: [0.25, 0.6, 0.15], face: [0.88, 0.04] } },
+      medium: { bet: 0.45, size: [0.7, 0.3, 0], face: [0.5, 0.02] }, draw: { bet: 0.7, size: [0.2, 0.7, 0.1], face: [0.3, 0.15] },
+      air: { bet: 0.34, size: [0.25, 0.6, 0.15], face: [0.88, 0.04] } },
     station: {
       monster: { bet: 0.45, size: [0.4, 0.5, 0.1], face: [0, 0.12] }, strong: { bet: 0.3, size: [0.6, 0.4, 0], face: [0.03, 0.02] },
       medium: { bet: 0.1, size: [0.9, 0.1, 0], face: [0.15, 0] }, draw: { bet: 0.08, size: [0.9, 0.1, 0], face: [0.1, 0] },
@@ -121,11 +119,7 @@
     maniac: {
       monster: { bet: 0.85, size: [0, 0.35, 0.65], face: [0, 0.6] }, strong: { bet: 0.85, size: [0.05, 0.45, 0.5], face: [0.05, 0.3] },
       medium: { bet: 0.7, size: [0.15, 0.55, 0.3], face: [0.2, 0.2] }, draw: { bet: 0.8, size: [0.1, 0.4, 0.5], face: [0.15, 0.35] },
-      air: { bet: 0.65, size: [0.15, 0.45, 0.4], face: [0.55, 0.18] } },
-    trapper: {
-      monster: { bet: 0.8, size: [0.2, 0.5, 0.3], face: [0, 0.75] }, strong: { bet: 0.7, size: [0.3, 0.65, 0.05], face: [0.08, 0.2] },
-      medium: { bet: 0.2, size: [0.8, 0.2, 0], face: [0.4, 0] }, draw: { bet: 0.25, size: [0.6, 0.4, 0], face: [0.3, 0.03] },
-      air: { bet: 0.1, size: [0.5, 0.5, 0], face: [0.85, 0.03] } }
+      air: { bet: 0.65, size: [0.15, 0.45, 0.4], face: [0.55, 0.18] } }
   };
 
   /* spot: {street, toCall, pot, raises, cls, pct}. Returns {fold, check, call, raise, size:{}}. */
@@ -150,9 +144,8 @@
       return out;
     }
     var row = POST[style][spot.cls];
-    var slow = style === 'trapper' && spot.street === 1 && (spot.cls === 'monster' || spot.cls === 'strong');
     if (free) {
-      out.raise = slow ? 0.4 : row.bet;
+      out.raise = row.bet;
       out.check = 1 - out.raise;
       out.size = { small: row.size[0], medium: row.size[1], large: row.size[2] };
     } else {
@@ -196,24 +189,28 @@
     return { type: x < odds.raise + odds.call ? 'call' : 'fold' };
   }
 
-  /* The hands this seat could hold, weighted by how its style explains each move it made. */
-  function rangeFor(t, seat, known) {
-    var style = t.players[seat].style, moves = t.log.filter(function (e) { return e.seat === seat; });
+  /* The hands this seat could hold, weighted by how a style explains each move it made.
+     style is what the reader believes; null weighs all four types evenly. */
+  function rangeFor(t, seat, known, style) {
+    var styles = style ? [style] : ORDER, moves = t.log.filter(function (e) { return e.seat === seat; });
     var cache = {};
     return PC.equity.fullRange(known).map(function (combo) {
-      var w = 1;
-      for (var i = 0; i < moves.length && w > 0; i++) {
-        var m = moves[i];
-        var spot = { street: m.street, toCall: m.toCall, pot: m.pot, raises: m.raises };
-        if (m.street === 0) spot.pct = percentile(combo.cards);
-        else spot.cls = cache[m.street] || (cache[m.street] = classify(combo.cards, m.board));
-        var odds = policy(style, spot), type = m.type === 'bet' ? 'raise' : m.type;
-        var like = odds[type];
-        if (type === 'raise' && m.street > 0 && m.toCall === 0) like *= odds.size[sizeBucket(m.sizeOfPot)] + 0.03;
-        w *= like + 0.005;
-      }
-      cache = {};
-      return { cards: combo.cards, w: w };
+      var classes = {};
+      var total = styles.reduce(function (sum, name) {
+        var w = 1;
+        for (var i = 0; i < moves.length && w > 0; i++) {
+          var m = moves[i];
+          var spot = { street: m.street, toCall: m.toCall, pot: m.pot, raises: m.raises };
+          if (m.street === 0) spot.pct = percentile(combo.cards);
+          else spot.cls = classes[m.street] || (classes[m.street] = classify(combo.cards, m.board));
+          var odds = policy(name, spot), type = m.type === 'bet' ? 'raise' : m.type;
+          var like = odds[type];
+          if (type === 'raise' && m.street > 0 && m.toCall === 0) like *= odds.size[sizeBucket(m.sizeOfPot)] + 0.03;
+          w *= like + 0.005;
+        }
+        return sum + w;
+      }, 0);
+      return { cards: combo.cards, w: total / styles.length };
     });
   }
 

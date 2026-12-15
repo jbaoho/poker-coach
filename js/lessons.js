@@ -1,5 +1,9 @@
-/* The 24 scenario lessons, as data, and the few lines that play one on the engine.
-   Seat 0 is the player. Money is in cents; blinds are $0.05/$0.10 and every stack is $10.00.
+/* The scenario lessons, as data, and the few lines that play one on the engine.
+   Seat 0 is the player. Money is in cents; blinds are $0.05/$0.10 and every stack is $10.00,
+   unless a lesson sets blinds: [small, big] and stacks: one amount, or one per seat.
+   The Advanced lessons are in lessons-advanced.js.
+   A lesson takes its level from its track. A decision's `a` indexes `choices` as written here:
+   the screen shuffles them, and saved picks keep the written index.
    Steps: 'seat:move' is a scripted move (f fold, k check, c call, r60 bet or raise to 60);
    {say} is narration; {q, choices, a, why} is a decision, {move} the move made after it.
    {show} turns every card up for a decision; {fact} holds what it states, checked against the
@@ -8,8 +12,16 @@
   'use strict';
   var C = PC.cards;
 
-  var TRACKS = ['Basics', 'Your cards', 'The board', 'Price and odds', 'Reading players', 'Whole hands'];
+  var LEVELS = [
+    { id: 'novice', name: 'Novice', tracks: ['Basics', 'Your cards', 'The board'] },
+    { id: 'intermediate', name: 'Intermediate', tracks: ['Price and odds', 'Reading players', 'Whole hands'] },
+    { id: 'advanced', name: 'Advanced', tracks: ['Preflop like a pro', 'Ranges, combos and blockers', 'Bet sizing',
+      'Stacks and implied odds', 'Bluffing math', 'How pros and players really play'] }
+  ];
+  var TRACKS = [];
+  LEVELS.forEach(function (v) { TRACKS = TRACKS.concat(v.tracks); });
   var lessons = [];
+  function levelOf(track) { return LEVELS.filter(function (v) { return v.tracks.indexOf(track) >= 0; })[0]; }
 
   /* ---------- running a lesson ---------- */
   function deckFor(lesson) {
@@ -23,18 +35,26 @@
     return deck.concat(C.deck().filter(function (c) { return !used[c]; }));
   }
 
-  function Run(lesson) {
+  /* rand orders the choices, afresh for every try. */
+  function Run(lesson, rand) {
     var names = PC.bots.NAMES;
-    var players = [{ name: 'You', stack: 1000 }].concat(lesson.styles.map(function (s, i) { return { name: names[i], style: s, stack: 1000 }; }));
+    var blinds = lesson.blinds || [5, 10];
+    function stack(seat) { return [].concat(lesson.stacks || 1000)[Array.isArray(lesson.stacks) ? seat : 0]; }
+    var players = [{ name: 'You', stack: stack(0) }].concat(lesson.styles.map(function (s, i) { return { name: names[i], style: s, stack: stack(i + 1) }; }));
     var n = players.length;
     this.lesson = lesson;
-    this.table = new PC.engine.Table(players, { smallBlind: 5, bigBlind: 10, unit: 5, button: (lesson.button + n - 1) % n });
+    this.table = new PC.engine.Table(players, { smallBlind: blinds[0], bigBlind: blinds[1], unit: Math.min(5, blinds[0]), button: (lesson.button + n - 1) % n });
+    this.orders = lesson.steps.map(function (s) {
+      return s.q ? C.shuffle(s.choices.map(function (c, i) { return i; }), rand || Math.random) : null;
+    });
     this.table.startHand({ deck: deckFor(lesson) });
     this.i = 0;
     this.picks = [];
     this.picked = null;
   }
   Run.prototype.step = function () { return this.lesson.steps[this.i]; };
+  /* The order to show this decision's choices in, as indexes into the written list. */
+  Run.prototype.order = function () { return this.orders[this.i]; };
   Run.prototype.done = function () { return this.i >= this.lesson.steps.length; };
   Run.prototype.move = function (code) {
     var t = this.table, parts = code.split(':'), m = parts[1];
@@ -74,10 +94,11 @@
   }
 
   PC.lessons = lessons;
-  PC.lesson = { TRACKS: TRACKS, Run: Run, resume: resume, decisions: decisions, score: score };
+  PC.lesson = { LEVELS: LEVELS, TRACKS: TRACKS, track: track, Run: Run, resume: resume, decisions: decisions, score: score };
 
   function track(name, list) {
-    list.forEach(function (l) { l.track = name; lessons.push(l); });
+    var level = levelOf(name).id;
+    list.forEach(function (l) { l.track = name; l.level = level; lessons.push(l); });
   }
 
   /* ---------- tracks ---------- */
@@ -94,7 +115,7 @@
           why: 'Ava has a straight, king high, and Ben only a pair of sevens. A flush ranks above a straight, so the pot is yours.', fact: { hand: 'a flush, ace high', winners: [0] } },
         '1:k', '2:k', '0:k'] },
     { id: 'seats', title: 'Seats, blinds and betting order', intro: 'Six players. The D marks the dealer button, and SB and BB mark the two blinds.',
-      styles: ['rock', 'shark', 'station', 'maniac', 'trapper'], button: 3, holes: ['Kc 8d', '9s 4h', 'Qd 3c', 'As Js', '7h 6h', 'Td 2s'], board: '5c Jd 2h 8s 4c',
+      styles: ['rock', 'shark', 'station', 'maniac', 'rock'], button: 3, holes: ['Kc 8d', '9s 4h', 'Qd 3c', 'As Js', '7h 6h', 'Td 2s'], board: '5c Jd 2h 8s 4c',
       steps: [
         { q: 'The blinds are in. Who acts first before the flop?', choices: ['The small blind', 'You, just after the big blind', 'The button'], a: 1,
           why: 'Before the flop the action starts left of the big blind, which is you. The blinds have already put money in, so they act last this round.' },
@@ -138,7 +159,7 @@
 
   track('Your cards', [
     { id: 'ak-early', title: 'Ace-king first to act', intro: 'You are first to speak at a six-player table.',
-      styles: ['rock', 'shark', 'station', 'maniac', 'trapper'], button: 3, holes: ['As Kd', '9s 4h', 'Qd 3c', '8s 5d', '7h 2c', 'Td 6s'], board: '5c Jd 2h 8c 4c',
+      styles: ['rock', 'shark', 'station', 'maniac', 'shark'], button: 3, holes: ['As Kd', '9s 4h', 'Qd 3c', '8s 5d', '7h 2c', 'Td 6s'], board: '5c Jd 2h 8c 4c',
       steps: [
         { q: 'How strong is ace-king?', choices: ['Weak', 'Playable', 'Premium'], a: 2,
           why: 'Two top cards make the best pair with the best kicker when they hit. Only the biggest pairs are clearly ahead of it.' },
@@ -147,7 +168,7 @@
         '1:f', '2:f', '3:f', '4:f', '5:f',
         { say: 'Everyone folds and you take the blinds. Winning a small pot without a flop is a fine result.' }] },
     { id: 'seven-two', title: 'Seven-two on the button', intro: 'You have the best seat at the table and the worst starting hand.',
-      styles: ['station', 'shark', 'maniac', 'rock', 'trapper'], button: 0, holes: ['7c 2d', '9s 4h', 'Qd 3c', 'As Js', 'Kh 9d', 'Td 8s'], board: '5c Jd 2h 8c 4c',
+      styles: ['station', 'shark', 'maniac', 'rock', 'station'], button: 0, holes: ['7c 2d', '9s 4h', 'Qd 3c', 'As Js', 'Kh 9d', 'Td 8s'], board: '5c Jd 2h 8c 4c',
       steps: ['3:c', '4:f', '5:f',
         { q: 'How strong is 7-2 of different suits?', choices: ['Weak', 'Playable', 'Strong'], a: 0,
           why: 'Both cards are low, the suits differ and they are too far apart for an easy straight. It is the worst starting hand in the game.' },
@@ -155,7 +176,7 @@
           why: 'A good seat cannot rescue this hand. Fold and wait; the money you do not lose counts as much as the money you win.', move: '0:f' },
         '1:c', '2:k'] },
     { id: 'eights', title: 'Eights against a Rock raise', intro: 'Cal is a Rock, who raises only with big hands. You hold a small pair.',
-      styles: ['station', 'shark', 'rock', 'maniac', 'trapper'], button: 0, holes: ['8s 8d', '9s 4h', 'Qd 3c', 'Ah Kh', '7h 2c', 'Td 6s'], board: 'Kc 8h 4d 2s 3h',
+      styles: ['station', 'shark', 'rock', 'maniac', 'shark'], button: 0, holes: ['8s 8d', '9s 4h', 'Qd 3c', 'Ah Kh', '7h 2c', 'Td 6s'], board: 'Kc 8h 4d 2s 3h',
       steps: ['3:r30', '4:f', '5:f',
         { q: 'The Rock raised to $0.30. What do you do with two eights?', choices: ['Fold, the Rock has it', 'Raise to $0.90', 'Call, hoping to flop a third eight'], a: 2,
           why: 'This is set mining: call a small amount and hope for three of a kind, which comes about 1 time in 8. If it does, a Rock with a big pair often pays you a lot.', move: '0:c' },
@@ -167,7 +188,7 @@
           why: 'You beat ace-king and aces, exactly what a Rock raises with. Raise and get paid while Cal likes the hand.', move: '0:r120', fact: { hand: 'a set of eights' } },
         '3:c'] },
     { id: 'jt-suited', title: 'Jack-ten suited, late', intro: 'Two players have called before you and you act late.',
-      styles: ['shark', 'rock', 'station', 'maniac', 'trapper'], button: 0, holes: ['Jh Th', '9s 4h', 'Qd 3c', 'As 5s', '7d 7c', 'Kd 6s'], board: '9h 8c 2h 3s 4d',
+      styles: ['shark', 'rock', 'station', 'maniac', 'station'], button: 0, holes: ['Jh Th', '9s 4h', 'Qd 3c', 'As 5s', '7d 7c', 'Kd 6s'], board: '9h 8c 2h 3s 4d',
       steps: ['3:c', '4:c', '5:f',
         { q: 'Two players called. What do you do with J-10 of hearts on the button?', choices: ['Call $0.10', 'Fold', 'Go all-in'], a: 0,
           why: 'Suited, connected cards play well cheaply against several players, where a straight or flush gets paid. You act last after the flop, so call.', move: '0:c' },
@@ -195,7 +216,7 @@
           why: 'Outs x 4 on the flop: 8 x 4 is 32%. The exact figure is 31.5%, more than the 25% this bet asks, so call.', fact: { outs: 8, chance: '31.5%', price: 25 }, move: '0:c' },
         { say: 'With two ways to hit, this is one of the better draws to hold.' }] },
     { id: 'paired', title: 'A paired board', intro: 'Two nines arrive on the flop.',
-      styles: ['trapper'], button: 0, holes: ['Kd Qs', 'Ac 4d'], board: '9h 9c 4s Ks 2d',
+      styles: ['station'], button: 0, holes: ['Kd Qs', 'Ac 4d'], board: '9h 9c 4s Ks 2d',
       steps: ['0:c', '1:k', '1:k',
         { q: 'The flop is 9-9-4. What do you have?', choices: ['Two pair of your own', 'Only the pair of nines everyone shares', 'Three nines'], a: 1,
           why: 'The pair sits on the board, so every player has it. All you add is your king and queen as high cards.', fact: { hand: 'only the pair on the board' } },
@@ -279,11 +300,11 @@
         '1:c',
         { q: 'Suppose you had missed a draw instead. Would you bluff this player?', choices: ['Yes, with a big bet', 'Yes, with a small bet', 'No, never'], a: 2,
           why: 'A bluff needs a fold, and a Station does not fold. Save your bets for hands that are ahead.' }] },
-    { id: 'read-trapper', title: 'The Trapper check-raises', intro: 'A Trapper checks strong hands and raises later.',
-      styles: ['trapper'], button: 0, holes: ['Ah Qd', '7s 7c'], board: 'Qs 7d 3c 5h 2d',
+    { id: 'read-trapper', title: 'A check-raise means strength', intro: 'A Shark checks, lets you bet, and then raises.',
+      styles: ['shark'], button: 0, holes: ['Ah Qd', '7s 7c'], board: 'Qs 7d 3c 5h 2d',
       steps: ['0:r30', '1:c', '1:k', '0:r30', '1:c', '1:k', '0:r60', '1:r200',
         { q: 'Ava checked, you bet, and now Ava raises to $2.00. What do they most likely hold?', choices: ['Two pair or better', 'A missed bluff', 'A weaker queen'], a: 0,
-          why: 'A check from a Trapper is not always weak. Raising after checking on the turn is how this style springs a strong hand.' },
+          why: 'A check is not always weak. A Shark who checks and then raises your turn bet usually holds two pair or better.' },
         { q: 'You have top pair, ace kicker. What do you do?', choices: ['Go all-in', 'Fold', 'Call and hope'], a: 1,
           why: 'One pair is rarely good against this raise. Fold and keep the rest of your stack.', move: '0:f', fact: { hand: 'top pair, ace kicker' } },
         { say: 'Ava had three sevens all along.' }] }
