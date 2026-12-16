@@ -192,7 +192,8 @@ body:has(.home) { background: radial-gradient(ellipse 90% 420px at 80% -40px, rg
 .seat .shown { display: flex; justify-content: center; gap: 2px; margin-bottom: 4px; }
 .seat.folded .hole { display: none; }
 /* dim who they are, not what they did: the status and any cards turned up stay readable */
-.seat.folded .ava, .seat.folded .who, .seat.folded .cards { opacity: .5; }
+.seat.folded .ava { color: var(--mute); background: var(--ink2); box-shadow: 0 0 0 2px var(--rail), 0 0 0 3px var(--line); }
+.seat.folded .who, .seat.folded .cards { opacity: .5; }
 
 .hero { max-width: 250px; margin: 30px auto 0; padding: 8px 8px 10px; border-radius: 16px; }
 .hero .cards { display: flex; justify-content: center; gap: 6px; margin: -30px 0 6px; }
