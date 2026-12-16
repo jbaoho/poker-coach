@@ -24,18 +24,7 @@
   function token(name) { return style.getPropertyValue(name).trim(); }
 
   /* seeded, so that every open plays the same shuffle */
-  function seeded(seed) {
-    var a = seed >>> 0;
-    return function () {
-      a = (a + 0x6D2B79F5) >>> 0;
-      var t = a;
-      t = Math.imul(t ^ (t >>> 15), t | 1);
-      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-    };
-  }
-
-  var rand = seeded(7), cards = [], landsAt = 0;
+  var rand = PC.cards.rng(7), cards = [], landsAt = 0;
   for (var i = 0; i < N; i++) {
     var card = { i: i, band: i % 3, t0: FLY + i * THROW / N, dur: 560 + rand() * 60, wobble: (rand() - 0.5) * 0.3 };
     cards.push(card);
@@ -250,8 +239,14 @@
     document.removeEventListener('visibilitychange', onVisibility);
     window.removeEventListener('resize', onResize);
     layer.classList.add('out'); /* it keeps catching presses until it has gone, so none reaches Home early */
+    /* Home's card trick has been playing unseen since the page drew, so it starts over as Home comes into view */
+    var trick = app.querySelector('.trick');
+    if (trick) trick.getAnimations({ subtree: true }).forEach(function (a) { a.currentTime = 0; });
     setTimeout(function () {
       layer.remove();
+      /* the held-key listener outlives the layer and keeps this scope alive, so the pictures are let go here */
+      canvas.width = canvas.height = 0;
+      red = black = faces = null;
       app.inert = false;
       var play = app.querySelector('[data-do="play"]');
       if (play) play.focus({ preventScroll: true });
