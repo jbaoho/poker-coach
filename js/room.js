@@ -499,7 +499,7 @@
 
   /* options: {id, name, character, create (settings, when hosting), send(message), on(event)}.
      Call open() on each new connection and receive() for each message. Every dealer message is passed
-     to on() as it is, and once a hand is over, and again when more cards are shown, so is
+     to on() as it is, and once a hand is over, and again when the cards shown change, so is
      {t: 'check', hand, ok, text, why}. */
   function Client(options) {
     this.options = options;
@@ -562,15 +562,22 @@
       return;
     }
     seen.button = seen.button === undefined ? h.button : seen.button;
-    seen.bytes = h.bytes;
-    seen.board = h.board;
-    seen.boardSalts = h.boardSalts;
+    /* the bytes and each board card stay as first shown, so a dealer cannot swap them once it knows more */
+    if (seen.bytes === undefined) seen.bytes = h.bytes || null;
+    seen.board = pinned(seen.board, h.board);
+    seen.boardSalts = pinned(seen.boardSalts, h.boardSalts);
     seen.shown = h.shown;
     seen.shownSalts = h.shownSalts;
   };
 
+  /* The list kept so far with what has been added to it; null for good once a dealer leaves it out. */
+  function pinned(kept, now) {
+    if (kept === null || !Array.isArray(now)) return null;
+    return (kept || []).concat(now.slice((kept || []).length));
+  }
+
   Client.prototype.check = function (no) {
-    var seen = this.hands[no], shown = Object.keys(seen.shown).length;
+    var seen = this.hands[no], shown = JSON.stringify([seen.shown, seen.shownSalts]);
     if (!seen.live || seen.checked === shown) return;
     seen.checked = shown;
     var why = seen.skipped ? 'the seals were not shown before the deal' : D.verify(seen);

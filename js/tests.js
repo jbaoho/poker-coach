@@ -501,12 +501,15 @@
   test('a sealed deal follows typed values', function () {
     var secret = new Uint8Array(32).map(function (x, i) { return i; });
     var seals = D.seals(secret), sealed = D.deck(secret);
-    equal([D.salt(secret, 0), seals[0], D.fingerprint(seals)], ['1b170dcb8d81735abf2c1e096158e067',
+    equal([D.salt(secret, 0), seals[0], seals[52], D.fingerprint(seals)], ['1b170dcb8d81735abf2c1e096158e067',
       '222a9908a3d4f5838b95c56235ab3cecc4a9aa221849a391093afb94346bddce',
-      '5eb38afa45f6eea3b2c554541521c8bd3b9d0e6d4cf6256855268313e2e761d6']);
+      '170f91a0a8076437e4a64300c5b50f34ae3001e1eca6427cabbf614340bbc875',
+      '3633f361ca4e741a6ecab176a1fd4b02da29023ab6631db2bed5c5049459aa8d']);
+    /* this secret leaves two cards at their own number: sealed alike under both, they would be readable */
+    equal(seals.filter(function (s, i) { return seals.indexOf(s) === i; }).length, 104);
     var order = D.arrange(seals, [new Uint8Array(16).fill(0xaa), new Uint8Array(16).fill(0xbb)]);
     equal(order.map(function (at) { return sealed[at]; }),
-      h('5s 6s 2s 2d Ks 9d Jh 3c Kh Jd 6c 8s 3h 9s 5d 6d 7h Ts Kc Jc Th Js Qs 9h 4h 4s 5h 3d 3s As Tc Ad 4d 7c 9c Qh 7d 8d Ah Td Kd 5c Qc 2c 8h Ac 6h 4c Qd 2h 8c 7s'));
+      h('8c Td 3d Jc 3h 8h Jd 8s 5h 6d Tc Ts Ks 5d 6s 3c Kc Ad 2d 2s As Kh 6c 4c 4s 7d 7h Ah 2h 2c Jh 9s Js 5c 9d Qs Qc Qh 4h 3s 8d Th Ac Kd 9c 7c 6h 4d 5s 7s Qd 9h'));
   });
   /* rejection sampling: 2^32 leaves 48 over a multiple of 52, so those top words are not used */
   test('a word past the last full multiple of 52 is thrown away', function () {
@@ -699,15 +702,83 @@
     equal(D.verify(played), added, 'a bot\'s seat');
   });
 
-  test('a card sealed twice is caught once both copies are seen', function () {
-    var secret = new Uint8Array(32), bytes = { 0: D.hex(new Uint8Array(16)) };
-    var seals = D.deck(secret).map(function (card, at) { return D.seal(at, 0, D.salt(secret, at)); });
-    var order = D.arrange(seals, D.inSeatOrder(bytes));
+  /* folded cards are never opened, so a dealer could seal one card in several places */
+  test('a card opens at one position only, and a position to one card', function () {
+    var secret = new Uint8Array(32), seals = [];
+    for (var i = 0; i < 104; i++) seals.push(D.seal(i % 52, 0, D.salt(secret, i % 52)));
+    seals[52] = D.cardSeal(0, 7, D.salt(secret, 7));
+    /* bytes that deal position 7 as the first of the player's two cards */
+    var bytes, order = [];
+    for (var n = 0; order[1] !== 7 && n < 2000; n++) {
+      bytes = { 0: ('0000000' + n.toString(16)).slice(-8).repeat(4) };
+      order = D.arrange(seals, D.inSeatOrder(bytes));
+    }
+    ok(D.opens(seals, 7, 0, D.salt(secret, 7)), 'the card opens at the position its own seal names');
+    /* a second card naming that position: the position's own seal still holds only the first */
+    var both = seals.slice();
+    both[53] = D.cardSeal(1, 7, D.salt(secret, 7));
+    ok(!D.opens(both, 7, 1, D.salt(secret, 7)), 'the position opened to another card');
     var salts = D.holePlaces(0, 0, 2).map(function (place) { return D.salt(secret, order[place]); });
     equal(D.verify({
       seals: seals, seats: [0, 1], button: 0, bytes: bytes, board: [], boardSalts: [], shown: {}, shownSalts: {},
       mine: { seat: 0, cards: [0, 0], salts: salts }
-    }), 'a card was dealt twice');
+    }), 'the cards are not the ones that were sealed');
+  });
+
+  /* a dealer must not pass the check by leaving part of what it checks out */
+  test('a deal with a list left out or cut short is not a passed check', function () {
+    var w = friends({});
+    w.join(1);
+    w.send(w.host, { t: 'start' });
+    w.playOut();
+    var seen = w.host.client.hands[1];
+    [['seals'], ['seats'], ['board'], ['boardSalts'], ['bytes'], ['shown'], ['shownSalts']].forEach(function (name) {
+      var copy = JSON.parse(JSON.stringify(seen));
+      delete copy[name[0]];
+      equal(D.verify(copy), 'the deal is not readable', name[0] + ' left out');
+    });
+    [['seals', function (c) { c.seals.length = 52; }], ['boardSalts', function (c) { c.boardSalts.pop(); }],
+      ['own salts', function (c) { c.mine.salts.pop(); }], ['shown salts', function (c) { c.shownSalts[Object.keys(c.shown)[0]].pop(); }]
+    ].forEach(function (row) {
+      var copy = JSON.parse(JSON.stringify(seen));
+      row[1](copy);
+      equal(D.verify(copy), 'the deal is not readable', row[0] + ' cut short');
+    });
+    var client = new R.Client({ id: w.host.id, send: function () {}, on: function (e) { if (e.t === 'check') said.push(e.why); } });
+    var said = [];
+    w.host.got.filter(function (m) { return m.hand && m.hand.no === 1; }).concat(w.host.got.filter(function (m) { return m.t === 'cards'; })).sort(function (a, b) {
+      return w.host.got.indexOf(a) - w.host.got.indexOf(b);
+    }).forEach(function (m) {
+      var copy = JSON.parse(JSON.stringify(m));
+      if (copy.t === 'table' && copy.hand.phase === 'over') delete copy.hand.shown;
+      client.receive(copy);
+    });
+    equal(said, ['the deal is not readable']);
+  });
+
+  /* what was first shown is what counts, or a dealer could swap it once it knows more of the hand */
+  test('the bytes and the board a player was first shown are the ones checked', function () {
+    function play(change) {
+      var w = friends({});
+      w.join(1);
+      var receive = w.host.client.receive.bind(w.host.client);
+      w.host.client.receive = function (m) {
+        if (m.t === 'table' && m.hand) change(m.hand);
+        receive(m);
+      };
+      w.send(w.host, { t: 'start' });
+      w.playOut();
+      return last(w.host.events, 'check').text;
+    }
+    equal(play(function (hand) {
+      if (hand.phase === 'over') hand.bytes[1] = hand.bytes[0];
+    }), 'Deck check: matches', 'bytes swapped after the deal are not taken');
+    var swapped = false;
+    equal(play(function (hand) {
+      if (swapped || hand.phase !== 'play' || hand.board.length !== 3) return;
+      swapped = true;
+      hand.board.reverse();
+    }), 'Deck check: does not match', 'a flop shown differently while the hand ran');
   });
 
   /* asked for: whoever folded, or won because everyone else folded, may show their cards afterwards */
@@ -740,7 +811,14 @@
     function checks(p) { return p.events.filter(function (e) { return e.t === 'check'; }).map(function (e) { return e.text; }); }
     var matches = 'Deck check: matches';
     w.players.forEach(function (p) { equal(checks(p), [matches, matches, matches], 'each opening is checked, seat ' + p.n); });
-    /* cards a dealer makes up for someone do not open a seal */
+    /* cards a dealer makes up for someone do not open a seal, whether they are new or replace checked ones */
+    var replaced = JSON.parse(JSON.stringify(last(w.host.got, 'table')));
+    replaced.hand.shown[first.n] = replaced.hand.shown[winner.n];
+    replaced.hand.shownSalts[first.n] = replaced.hand.shownSalts[winner.n];
+    w.host.client.receive(replaced);
+    equal(checks(w.host).pop(), 'Deck check: does not match', 'as many cards shown, but others');
+    w.host.client.receive(last(w.host.got, 'table'));
+    equal(checks(w.host).pop(), 'Deck check: matches');
     var forged = JSON.parse(JSON.stringify(last(w.host.got, 'table')));
     forged.hand.shown[second.n] = forged.hand.shown[winner.n];
     forged.hand.shownSalts[second.n] = forged.hand.shownSalts[winner.n];
