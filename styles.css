@@ -317,7 +317,7 @@ body:has(.home) { background: radial-gradient(ellipse 90% 420px at 80% -40px, rg
   .opps .seat .pos { right: auto; left: -8px; }
   /* seven or more opponents: smaller plates and a wider felt, so that they stay clear of each other */
   .tablewrap:has(.many) { padding: 48px 64px 72px; }
-  .many .opps .seat { width: 114px; grid-template-columns: 26px minmax(0, 1fr); column-gap: 5px; padding: 3px 5px; }
+  .many .opps .seat { width: 110px; grid-template-columns: 26px minmax(0, 1fr); column-gap: 5px; padding: 2px 5px; }
   .many .opps .seat .ava { width: 26px; height: 26px; font-size: 14px; }
   .many .opps .seat .stk { font-size: 14px; }
   .many .opps .seat .foot { gap: 3px; margin-top: 2px; }
