@@ -95,6 +95,7 @@
   }
   /* Says what stands in for each hidden type. */
   function basis(t, seats, ctx) {
+    if (ctx.friends) return ''; /* friends have no types to guess */
     var guessed = [], unknown = [];
     seats.forEach(function (s) {
       if (ctx.known && ctx.known(s)) return;
@@ -113,6 +114,7 @@
   }
   function habit(t, seat, ctx) {
     var p = t.players[seat];
+    if (ctx.friends) return '';
     if (ctx.known && ctx.known(seat)) return B.STYLES[p.style].blurb;
     var g = believed(t, seat, ctx);
     if (g) return 'You guess ' + p.name + ' is a ' + B.STYLES[g].label + '. ' + B.STYLES[g].blurb;

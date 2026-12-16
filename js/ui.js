@@ -8,6 +8,45 @@
   var L = PC.lesson, progress = S.loadLessons(), run = null;
   var view = null; /* what the felt draws: the play session or a lesson run */
   var lessonRuns = 0; /* tells one playing of a lesson from the next */
+  var screens = {}; /* screens added by other files: name to a function returning its HTML */
+  var betting = null; /* what the bet slider and its size buttons change: {state, currentBet} */
+
+  /* The character saved in this browser, with the name shown to a room. */
+  function me() {
+    var saved = S.loadCharacter();
+    var name = saved && typeof saved.name === 'string' ? saved.name : '';
+    return Object.assign(PC.chibi.clean(saved), { name: name });
+  }
+  function chibi(spec, label) { return PC.chibi.svg(spec, 32, label); }
+
+  /* The chances of everyone all-in, counted in short slices so the table stays live. to.odds is a list by
+     seat index, or true while counting; done() is called once it is filled in. */
+  function countOdds(table, to, done) {
+    var board = PC.equity.allInBoard(table);
+    if (!board) return;
+    var seats = [], hands = [];
+    table.players.forEach(function (p, i) { if (!p.out && !p.folded && p.hole.length === 2 && p.hole[0] !== null) { seats.push(i); hands.push(p.hole); } });
+    if (seats.length < 2) return;
+    var job = PC.equity.allIn(hands, board);
+    to.odds = true;
+    (function slice() {
+      if (!job.step(30)) return setTimeout(slice);
+      to.odds = [];
+      seats.forEach(function (seat, k) { to.odds[seat] = { win: job.result.win[k], tie: job.result.tie[k] }; });
+      done();
+    })();
+  }
+  function percent(x) { return (x * 100).toFixed(1) + '%'; }
+  function oddsText(o) { return percent(o.win) + ' to win' + (o.tie >= 0.0005 ? ', ' + percent(o.tie) + ' tie' : ''); }
+  var ON_BOARD = { 0: 'before the flop', 3: 'on the flop', 4: 'on the turn' };
+  function oddsReview(t, odds) {
+    if (!odds) return '';
+    if (odds === true) return '<p class="mute">Counting the all-in odds…</p>';
+    var board = PC.equity.allInBoard(t);
+    return '<h3>All-in ' + ON_BOARD[board.length] + '</h3><ul class="odds-list">' + t.players.map(function (p, i) {
+      return odds[i] ? '<li><strong>' + esc(p.name) + '</strong> ' + p.hole.map(C.label).join(' ') + ': ' + oddsText(odds[i]) + '</li>' : '';
+    }).join('') + '</ul>';
+  }
 
   function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
   function money(c) { return S.money(c); }
@@ -80,6 +119,7 @@
     session.hand = { quiz: [], asked: {}, at: 0, picked: null, hint: false, moves: [], reads: {}, done: false, raiseTo: null };
     session.notes = [];
     session.deals = (session.deals || 0) + 1;
+    session.odds = null;
     t.startHand({ deck: PC.deal.fresh() });
     step();
   }
@@ -140,6 +180,8 @@
       K.observe(p.seen, t.log, i);
       checkTag(p);
     });
+    var playing = session, no = session.deals;
+    countOdds(t, playing, function () { if (session === playing && playing.deals === no && screen === 'play') render(); });
   }
 
   function checkTag(p) {
@@ -157,22 +199,24 @@
     var t = view.table, p = t.players[i];
     if (view.lesson) return t.over || view.done() || !!view.step().show;
     if (!t.over) return false;
+    if (view.room) return p.hole[0] !== null; /* a room sends only the cards this player may see */
     return p.folded ? settings.showFolded : (t.result.showdown || settings.showFolded);
   }
 
   function statusText(i) {
     var t = view.table, p = t.players[i];
-    if (p.out) return 'sitting out';
+    if (p.out) return p.waiting || 'sitting out';
     if (t.over && p.won) return 'wins ' + money(p.won);
     if (p.folded) return 'folded';
     if (p.allIn) return 'all-in' + (p.bet ? ' ' + money(p.bet) : '');
     if (p.bet && !t.over) return 'bet ' + money(p.bet);
+    if (p.away) return 'away';
     var last = t.log.filter(function (e) { return e.seat === i && e.street === t.street; }).pop();
     return !t.over && last && last.type === 'check' ? 'check' : ' ';
   }
 
   /* Keys carry the hand, so the same card in the next hand is dealt again. */
-  function cardKey(slot) { return (view.lesson ? view.lesson.id + ':' + lessonRuns : 'play:' + view.deals) + ':' + slot; }
+  function cardKey(slot) { return (view.lesson ? view.lesson.id + ':' + lessonRuns : (view.room ? 'room:' : 'play:') + view.deals) + ':' + slot; }
 
   function seatHtml(i) {
     var t = view.table, p = t.players[i];
@@ -185,27 +229,33 @@
     }).join('');
     var cls = 'seat' + (i === 0 ? ' hero' : '') + (p.folded ? ' folded' : '') + (!t.over && t.toAct === i ? ' turn' : '');
     var tag = '';
-    if (i && view.lesson) tag = '<span class="kind">' + B.STYLES[p.style].label + '</span>';
+    if (i && view.room) tag = p.bot ? '<span class="kind">Bot</span>' : '';
+    else if (i && view.lesson) tag = '<span class="kind">' + B.STYLES[p.style].label + '</span>';
     else if (i) {
       var label = ctx.known(i) ? B.STYLES[p.style].label : p.tag ? B.STYLES[p.tag].label + '?' : 'Type?';
       tag = '<button class="tag" data-do="tag" data-arg="' + i + '">' + label + '</button>';
     }
     var status = statusText(i);
     var st = '<span class="st' + (p.bet && !t.over ? ' bet' : t.over && p.won ? ' won' : '') + '">' + status + '</span>';
+    var odds = !view.lesson && t.over && view.odds && view.odds !== true && view.odds[i];
+    if (odds) st += '<span class="odds" title="chance to win when all-in">' + percent(odds.win) + '</span>';
+    if (view.clock && !t.over && t.toAct === i) st += '<span class="clock" aria-label="time left">' + view.clock() + '</span>';
+    /* the lessons keep their letter discs */
+    var face = view.lesson ? '' : chibi(i === 0 ? (p.character || me()) : p.character || PC.chibi.BOTS[B.NAMES.indexOf(p.name)], p.name);
     var stack = '<span class="stk">' + money(p.stack) + '</span>';
     var bet = p.bet && !t.over ? chipsHtml(S.breakdown(p.bet, settings.chips)) : '';
     var open = '<div class="' + cls + '" data-seat="' + i + '">' + badge;
     if (i === 0) {
-      return open + '<div class="cards">' + cards + '</div><div class="line"><span class="name">' + esc(p.name) + '</span>' + stack + '</div>' +
+      return open + '<div class="cards">' + cards + '</div><div class="line">' + (face ? '<span class="ava chibi">' + face + '</span>' : '') + '<span class="name">' + esc(p.name) + '</span>' + stack + '</div>' +
         st + bet + chipsHtml(S.rack(p.stack, settings.chips)) + '</div>';
     }
     return open + '<div class="' + (shown ? 'shown' : 'hole') + '">' + cards + '</div>' +
-      '<div class="ava" aria-hidden="true">' + esc(p.name.charAt(0)) + '</div><div class="who"><div class="name">' + esc(p.name) + '</div>' + stack + '</div>' +
+      (face ? '<div class="ava chibi">' + face + '</div>' : '<div class="ava" aria-hidden="true">' + esc(p.name.charAt(0)) + '</div>') + '<div class="who"><div class="name">' + esc(p.name) + '</div>' + stack + '</div>' +
       '<div class="foot">' + st + tag + '</div>' + bet + '</div>';
   }
 
   function logText(e) {
-    var p = view.table.players[e.seat], you = e.seat === 0;
+    var p = view.table.players[e.seat], you = e.seat === 0 && !view.room;
     var verb = { fold: 'fold', check: 'check', call: 'call', bet: 'bet', raise: 'raise' }[e.type];
     return p.name + ' ' + verb + (you ? '' : 's') + (e.to ? ' to ' + money(e.to) : '');
   }
@@ -219,19 +269,41 @@
     var pot = t.pot();
     var middle = '<div class="middle"><div class="board">' + board + '</div>' +
       '<div class="pot"><small>Pot</small> ' + money(pot) + '</div>' + chipsHtml(S.breakdown(pot, settings.chips)) +
-      '<div class="log">' + (t.log.slice(-3).map(function (e) { return '<div>' + esc(logText(e)) + '</div>'; }).join('') || 'Blinds ' + money(t.sb) + ' / ' + money(t.bb)) + '</div></div>';
-    return '<div class="tablewrap"><div class="felt' + (n >= 7 ? ' many' : '') + '"><div class="opps" style="--cols:' + Math.min(n, 5) + '">' + seats + '</div>' + middle + seatHtml(0) + '</div></div>';
+      '<div class="log">' + (t.log.slice(-3).map(function (e) { return '<div>' + esc(logText(e)) + '</div>'; }).join('') || 'Blinds ' + money(t.sb) + ' / ' + money(t.bb)) + '</div>' +
+      (view.note ? '<div class="print">' + esc(view.note) + '</div>' : '') + '</div>';
+    /* nine opponents go three to a row on a phone, so that their chips and names fit */
+    var cols = n > 8 ? 3 : n > 6 ? 4 : Math.min(n, 5);
+    return '<div class="tablewrap"><div class="felt' + (n >= 7 ? ' many' : '') + (n >= 9 ? ' full' : '') + '"><div class="opps" style="--cols:' + cols + '">' + seats + '</div>' + middle + seatHtml(0) + '</div></div>';
   }
 
-  function quickSizes(L) {
-    var t = session.table, pot = t.pot() + L.toCall;
-    return [['⅓', 1 / 3], ['½', 1 / 2], ['¾', 3 / 4], ['Pot', 1]].map(function (x) {
-      return { label: x[0], to: clampTo(t.currentBet + pot * x[1], L) };
-    }).concat({ label: 'All-in', to: L.maxTo });
-  }
-  function clampTo(to, L) {
-    var u = session.table.unit;
-    return Math.max(L.minTo, Math.min(L.maxTo, Math.round(to / u) * u));
+  /* The bet controls of a table in play or of a room. o: {table: {currentBet, bb, unit, street, pot()},
+     state (holds raiseTo), legal (null unless it is your turn), blocked, waiting (who to wait for),
+     acts (the data-do prefix)} */
+  function betBar(o) {
+    var t = o.table, h = o.state, L = o.legal, mine = !!L;
+    var off = !mine || o.blocked ? ' disabled' : '';
+    function clampTo(to) { return Math.max(L.minTo, Math.min(L.maxTo, Math.round(to / t.unit) * t.unit)); }
+    if (mine && h.raiseTo === null) h.raiseTo = clampTo(t.street === 0 && t.currentBet <= t.bb ? t.bb * 3 : t.currentBet + (t.pot() + L.toCall) / 2);
+    betting = { state: h, currentBet: t.currentBet };
+    var call = mine && L.toCall ? 'Call ' + money(L.toCall) : 'Check';
+    var raiseWord = t.currentBet ? 'Raise to ' : 'Bet ';
+    var canRaise = mine && L.canRaise && !off;
+    var html = '<div class="actions' + (mine && o.blocked ? ' waiting' : '') + '"><div class="main">' +
+      '<button class="btn fold" data-do="' + o.acts + 'fold"' + off + '>Fold</button>' +
+      '<button class="btn" data-do="' + o.acts + 'call"' + off + '>' + call + '</button>' +
+      '<button class="btn charge" data-do="' + o.acts + 'raise"' + (canRaise ? '' : ' disabled') + ' id="raisebtn">' + (mine && L.canRaise ? raiseWord + money(h.raiseTo) : 'Raise') + '</button></div>';
+    if (mine && L.canRaise) {
+      var pot = t.pot() + L.toCall;
+      var sizes = [['⅓', 1 / 3], ['½', 1 / 2], ['¾', 3 / 4], ['Pot', 1]].map(function (x) {
+        return { label: x[0], to: clampTo(t.currentBet + pot * x[1]) };
+      }).concat({ label: 'All-in', to: L.maxTo });
+      html += '<div class="sizes">' + sizes.map(function (q) {
+        return '<button class="size' + (q.to === h.raiseTo ? ' on' : '') + '" data-do="size" data-arg="' + q.to + '"' + off + '>' + q.label + '</button>';
+      }).join('') + '<input type="range" id="slider" aria-label="Bet size" min="' + L.minTo + '" max="' + L.maxTo + '" step="' + t.unit + '" value="' + h.raiseTo + '"' + off + '></div>';
+    } else {
+      html += '<div class="sizes mute">' + (mine ? 'No raise is possible here.' : 'Waiting for ' + esc(o.waiting) + '…') + '</div>';
+    }
+    return html + '</div>';
   }
 
   function actionsHtml() {
@@ -241,24 +313,7 @@
       return '<div class="actions"><button class="btn charge wide" data-do="deal">' + (bust ? 'Rebuy ' + money(settings.buyIn) + ' and deal' : 'Next hand') + '</button></div>';
     }
     var mine = t.toAct === 0;
-    var L = mine ? t.legal() : null;
-    var off = !mine || pending() ? ' disabled' : '';
-    if (mine && h.raiseTo === null) h.raiseTo = clampTo(t.street === 0 && t.currentBet <= t.bb ? t.bb * 3 : t.currentBet + (t.pot() + L.toCall) / 2, L);
-    var call = mine && L.toCall ? 'Call ' + money(L.toCall) : 'Check';
-    var raiseWord = t.currentBet ? 'Raise to ' : 'Bet ';
-    var canRaise = mine && L.canRaise && !off;
-    var html = '<div class="actions' + (mine && pending() ? ' waiting' : '') + '"><div class="main">' +
-      '<button class="btn fold" data-do="fold"' + off + '>Fold</button>' +
-      '<button class="btn" data-do="call"' + off + '>' + call + '</button>' +
-      '<button class="btn charge" data-do="raise"' + (canRaise ? '' : ' disabled') + ' id="raisebtn">' + (mine && L.canRaise ? raiseWord + money(h.raiseTo) : 'Raise') + '</button></div>';
-    if (mine && L.canRaise) {
-      html += '<div class="sizes">' + quickSizes(L).map(function (q) {
-        return '<button class="size' + (q.to === h.raiseTo ? ' on' : '') + '" data-do="size" data-arg="' + q.to + '"' + off + '>' + q.label + '</button>';
-      }).join('') + '<input type="range" id="slider" aria-label="Bet size" min="' + L.minTo + '" max="' + L.maxTo + '" step="' + t.unit + '" value="' + h.raiseTo + '"' + off + '></div>';
-    } else {
-      html += '<div class="sizes mute">' + (mine ? 'No raise is possible here.' : 'Waiting for ' + esc(t.players[t.toAct].name) + '…') + '</div>';
-    }
-    return html + '</div>';
+    return betBar({ table: t, state: h, legal: mine ? t.legal() : null, blocked: pending(), waiting: mine ? '' : t.players[t.toAct].name, acts: '' });
   }
 
   function notesHtml() {
@@ -295,7 +350,7 @@
       var shown = t.result.showdown && !p.folded ? ' with ' + E.name(E.evaluate(p.hole.concat(t.board))) : '';
       return p.name + ' ' + (p === me ? 'take' : 'takes') + ' ' + money(p.won) + shown;
     });
-    var html = '<h2>Hand review</h2><p>' + esc(winners.join('; ')) + '. Your result: ' + (delta >= 0 ? '+' : '') + money(delta) + '.</p>';
+    var html = '<h2>Hand review</h2><p>' + esc(winners.join('; ')) + '. Your result: ' + (delta >= 0 ? '+' : '') + money(delta) + '.</p>' + oddsReview(t, session.odds);
     if (!h.moves.length) html += '<p class="mute">You had no move to make this hand.</p>';
     html += h.moves.map(function (m) {
       return '<div class="item"><div><span class="grade ' + m.grade + '">' + m.grade + '</span> <span class="mute">' + ON_STREET[m.street] + ':</span> ' + esc(m.what) + '</div><div>' + teach(m.reason) + '</div></div>';
@@ -355,7 +410,7 @@
     var net = (stats.net > 0 ? '+' : '') + money(stats.net);
     return '<div class="page home">' + trickHtml() +
       '<div class="lead"><h1>Poker coach</h1><p class="lede">Practise Texas Hold\'em against four kinds of player, with a coach asking the questions a good player asks. Play money only.</p>' +
-      '<div class="menu"><button class="btn charge" data-do="play">Play</button><button class="btn" data-do="go" data-arg="lessons">Lessons</button><button class="btn" data-do="go" data-arg="settings">Settings</button></div>' +
+      '<div class="menu"><button class="btn charge" data-do="play">Play</button><button class="btn friends" data-do="go" data-arg="friends">Play with friends</button><button class="btn" data-do="go" data-arg="lessons">Lessons</button><button class="btn" data-do="go" data-arg="settings">Settings</button></div>' +
       '<dl class="ledger" id="stats"><div><dt>Hands played</dt><dd>' + stats.hands + '</dd></div><div><dt>Moves graded Good</dt><dd>' + share + '</dd></div>' +
       '<div><dt>Net</dt><dd class="' + (stats.net > 0 ? 'up' : stats.net < 0 ? 'down' : '') + '">' + net + '</dd></div></dl></div>' +
       '<div class="rankings"><h2>Hand rankings, best first</h2><ol class="ranks">' + RANKINGS.map(function (r) {
@@ -608,12 +663,16 @@
     var keep = {};
     ['.play', '.scroll', '.coach'].forEach(function (sel) { var el = app.querySelector(sel); if (el) keep[sel] = el.scrollTop; });
     view = screen === 'lesson' ? run : session;
+    betting = null;
     stopTrick();
-    app.innerHTML = screen === 'play' ? playHtml() : screen === 'lesson' ? lessonHtml() : screen === 'settings' ? settingsHtml() : screen === 'lessons' ? lessonsHtml() : homeHtml();
+    app.innerHTML = screens[screen] ? screens[screen]() : screen === 'play' ? playHtml() : screen === 'lesson' ? lessonHtml() : screen === 'settings' ? settingsHtml() : screen === 'lessons' ? lessonsHtml() : homeHtml();
     layoutSeats();
     dealCards();
     if (screen === 'home') playTrick();
-    if (screen !== 'play' && screen !== 'lesson') return;
+    if (screen !== 'play' && screen !== 'lesson') {
+      if (screens[screen]) Object.keys(keep).forEach(function (sel) { var el = app.querySelector(sel); if (el) el.scrollTop = keep[sel]; });
+      return;
+    }
     /* a new question or review starts at the top of the coach panel */
     var h = session && session.hand;
     var now = screen === 'lesson' ? run.lesson.id + ':' + run.i : h.done + ':' + h.at + ':' + stats.hands;
@@ -699,7 +758,7 @@
     fold: function () { heroAct({ type: 'fold' }); },
     call: function () { heroAct({ type: session.table.legal().toCall ? 'call' : 'check' }); },
     raise: function () { heroAct({ type: 'raise', to: session.hand.raiseTo }); },
-    size: function (to) { session.hand.raiseTo = Number(to); render(); },
+    size: function (to) { betting.state.raiseTo = Number(to); render(); },
     pick: function (i) {
       var h = session.hand, q = h.quiz[h.at];
       h.picked = Number(i);
@@ -739,9 +798,9 @@
   document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape') closePop(); });
   document.addEventListener('input', function (ev) {
     if (ev.target.id !== 'slider') return;
-    session.hand.raiseTo = Number(ev.target.value);
-    app.querySelectorAll('.size').forEach(function (b) { b.classList.toggle('on', Number(b.getAttribute('data-arg')) === session.hand.raiseTo); });
-    document.getElementById('raisebtn').textContent = (session.table.currentBet ? 'Raise to ' : 'Bet ') + money(session.hand.raiseTo);
+    var to = betting.state.raiseTo = Number(ev.target.value);
+    app.querySelectorAll('.size').forEach(function (b) { b.classList.toggle('on', Number(b.getAttribute('data-arg')) === to); });
+    document.getElementById('raisebtn').textContent = (betting.currentBet ? 'Raise to ' : 'Bet ') + money(to);
   });
   document.addEventListener('change', function (ev) {
     var el = ev.target, key = el.getAttribute('data-set'), chip = el.getAttribute('data-chip');
@@ -769,5 +828,14 @@
   window.addEventListener('resize', layoutSeats);
 
   render();
-  PC.ui = { session: function () { return session; } };
+  PC.ui = {
+    session: function () { return session; },
+    /* what friends.js draws its screens with */
+    kit: {
+      screens: screens, handlers: handlers, render: render, go: go, showPop: showPop, closePop: closePop,
+      screen: function () { return screen; }, setView: function (v) { view = v; }, settings: function () { return settings; },
+      esc: esc, money: money, cardHtml: cardHtml, teach: teach, feltHtml: feltHtml, betBar: betBar, playToTop: playToTop,
+      me: me, countOdds: countOdds, oddsReview: oddsReview, verdicts: ON_STREET
+    }
+  };
 })(window.PC = window.PC || {});

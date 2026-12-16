@@ -355,3 +355,64 @@ html:has(.intro) { overflow: hidden; }
   .btn:active:not(:disabled) { transform: none; }
   .intro .title { transform: none; transition: opacity 300ms ease; }
 }
+
+/* ---------- play with friends ---------- */
+.home .menu .friends { grid-column: 1 / -1; }
+.page.narrow { max-width: 440px; }
+.narrow h1 { margin: 14px 0 6px; font-size: 40px; }
+.narrow .field input[type="text"] { width: 180px; }
+.narrow input[type="text"], .narrow select { background: var(--ink); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; min-height: 44px; min-width: 0; }
+.narrow .field select { width: min(220px, 62%); }
+.you { display: flex; flex-direction: column; align-items: center; gap: 10px; margin: 18px 0; }
+.stack { display: grid; gap: 10px; margin-top: 16px; }
+.stack .btn { min-height: 50px; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 14px; }
+.center { text-align: center; }
+.fine { margin-top: 12px; font-size: 13px; }
+.stepper { display: grid; grid-template-columns: minmax(0, 1fr) 44px 110px 44px; align-items: center; gap: 8px; padding: 5px 0; border-top: 1px solid var(--hair); }
+.stepper strong { text-align: center; }
+.stepper .btn { min-height: 44px; padding: 0; font-size: 20px; }
+.swatches { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0; padding: 0; border: 0; }
+.swatches legend { padding: 4px 0; font-size: 13px; color: var(--mute); }
+.swatches button { width: 40px; height: 40px; padding: 0; border-radius: 50%; background: var(--c); border: 2px solid var(--line); }
+.swatches button[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--ink), 0 0 0 4px var(--brass); }
+.boxes { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 7px; margin-top: 18px; }
+.boxes input[type="text"] { width: 100%; min-height: 58px; padding: 0; text-align: center; font: 800 30px var(--display); text-transform: uppercase; }
+.as { display: flex; align-items: center; gap: 10px; margin-top: 6px; padding: 10px 12px; background: var(--ink2); border: 1px solid var(--line); border-radius: 14px; }
+.as > div { display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 0; }
+.as label { font-size: 12px; color: var(--mute); }
+.as input[type="text"] { width: 100%; }
+.code { font-family: var(--display); letter-spacing: .18em; color: var(--brass); }
+h1.code { margin: 0; text-align: center; font-size: 56px; }
+.lobby h2 { margin-top: 10px; }
+.roster { margin-top: 8px; }
+.roster li { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 5px 0; border-top: 1px solid var(--hair); }
+.roster strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.roster .status { margin-left: auto; font-size: 12px; color: var(--mute); text-align: right; }
+.roster .open { color: var(--mute); }
+.hole-seat { width: 36px; height: 36px; flex: none; border: 1px dashed var(--line); border-radius: 50%; }
+#pop .roster { margin-bottom: 8px; }
+.actions .wide + .wide { margin-top: 8px; }
+.deckcheck { font-weight: 600; }
+.deckcheck.good { color: var(--good); }
+.deckcheck.bad { color: var(--bad); }
+.odds-list li { padding: 3px 0; }
+.lasthand { margin-top: 14px; }
+.lasthand summary { min-height: 34px; cursor: pointer; color: var(--mute); }
+.print { position: relative; margin-top: 3px; font-size: 11px; color: var(--felt-text); }
+
+/* a chibi brings its own round backdrop, so the disc behind the lessons' letters is dropped */
+.seat .ava.chibi { width: 34px; height: 37px; border-radius: 0; background: none; box-shadow: none; }
+.seat .ava.chibi svg { display: block; width: 100%; height: 100%; }
+.seat.folded .ava.chibi { background: none; box-shadow: none; opacity: .4; }
+.hero .line { align-items: center; }
+.hero .ava.chibi { flex: none; margin: 0; }
+.seat .odds { display: block; font: 700 14px/1.2 var(--display); color: var(--brass); }
+.seat .clock { display: block; font: 700 14px/1.2 var(--display); color: var(--brass); font-variant-numeric: tabular-nums; }
+@media (min-width: 1100px) and (min-height: 640px) {
+  .opps .seat .ava.chibi { width: 32px; height: 35px; }
+  .opps .seat .odds, .opps .seat .clock { display: inline; margin-left: 4px; }
+  .many .opps .seat .ava.chibi { width: 28px; height: 31px; }
+  .full .opps .seat .hole { top: -18px; right: -6px; } /* above the plate, clear of a long name */
+  .full .opps .seat .chips { display: none; } /* nine plates round the rail have no room for chips */
+}
