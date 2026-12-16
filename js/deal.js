@@ -1,5 +1,7 @@
 /* The shuffle. The dealer shows the fingerprint of a secret before the players add their own random
-   bytes, so neither the dealer nor a player can pick the deck on their own, and everyone can rebuild it once the secret is shown. */
+   bytes, and everyone can rebuild the deck once the secret is shown. While every dealt player is a real
+   person connected through the shuffle, neither the dealer nor one player can pick the deck. A dealer
+   that supplies a seat's bytes itself, for an away player or a seat of its own, chooses them last and can. */
 (function (PC) {
   'use strict';
   var C = PC.cards;
