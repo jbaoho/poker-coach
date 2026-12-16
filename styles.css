@@ -416,3 +416,15 @@ h1.code { margin: 0; text-align: center; font-size: 56px; }
   .full .opps .seat .hole { top: -18px; right: -6px; } /* above the plate, clear of a long name */
   .full .opps .seat .chips { display: none; } /* nine plates round the rail have no room for chips */
 }
+
+/* ---------- a friends' table: each player may hide the coach for themselves ---------- */
+.bar .barend { display: flex; align-items: center; gap: 4px; }
+.coach .hidecoach { float: right; margin: 0 0 8px 10px; }
+.roomnote { margin: 10px 12px 0; }
+.coachoff { display: flex; justify-content: center; padding: 6px 12px 14px; }
+.bar .showcoach { display: none; }
+@media (min-width: 861px) {
+  .play.nocoach { grid-template-columns: minmax(0, 1fr); }
+  .play.nocoach .coachoff { display: none; }
+  .bar .showcoach { display: inline-block; }
+}

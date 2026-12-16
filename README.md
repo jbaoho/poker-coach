@@ -9,7 +9,8 @@ Play money only. Settings and progress are saved in the browser.
 
 **Play with friends** on Home: design a chibi character, then host a room or join one by its six-character
 code or `#room=` link, with 2 to 10 seats. The host chooses the seats, turn clock, whether the coach gives
-hints and whether bots fill empty seats. Only a room uses the network: it connects to a small server in
+hints and whether bots fill empty seats. Where hints are on, each player can hide the coach for themselves;
+this browser remembers it. Only a room uses the network: it connects to a small server in
 `server/`, a Cloudflare Worker with one Durable Object per room, which deploys from `main`. The screens are
 in `js/friends.js`, the dealer and connection in `js/room.js`.
 

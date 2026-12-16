@@ -98,6 +98,9 @@
     loadLessons: function () { return read('lessons', {}); },
     saveLessons: function (s) { write('lessons', s); },
     loadCharacter: function () { return read('character', null); },
-    saveCharacter: function (s) { write('character', s); }
+    saveCharacter: function (s) { write('character', s); },
+    /* At a friends' table where the host allows hints: whether this player shows the coach panel. */
+    loadRoomCoach: function () { return read('roomCoach', true) !== false; },
+    saveRoomCoach: function (shown) { write('roomCoach', !!shown); }
   };
 })(window.PC = window.PC || {});
