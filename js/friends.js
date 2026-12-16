@@ -15,6 +15,7 @@
   var back = 'friends'; /* where the designer's Done returns */
   var at = null; /* the room this page is in */
   var ticking = null;
+  var coachShown = S.loadRoomCoach(); /* this player's own choice, kept across hands and visits */
 
   /* ---------- you ---------- */
   function save(change) { S.saveCharacter(Object.assign(kit.me(), change)); }
@@ -297,8 +298,10 @@
 
   function barHtml(room) {
     var set = room.table.settings;
+    /* on a wide screen a hidden coach is shown again from here; a phone has its own button below the table */
+    var show = set.hints && !coachShown ? '<button class="btn ghost small showcoach" data-do="coachview">Show coach</button>' : '';
     return '<div class="bar"><button class="btn ghost small" data-do="leave">Leave room</button><span class="mute">Blinds <span class="num">' + money(set.smallBlind) + ' / ' + money(set.bigBlind) + '</span></span>' +
-      '<button class="btn ghost small" data-do="roominfo">Room <span class="num">' + room.link.code + '</span></button></div>';
+      '<span class="barend">' + show + '<button class="btn ghost small" data-do="roominfo">Room <span class="num">' + room.link.code + '</span></button></span></div>';
   }
 
   function actionsHtml(room, v) {
@@ -368,7 +371,14 @@
     if (!room.table.started) return lobbyHtml(room);
     var v = view(room);
     kit.setView(v);
-    var panel = panelHtml(room);
+    /* The host's Coach hints decides whether this table has a coach; each player may still hide it for themselves. */
+    if (room.table.settings.hints && !coachShown) {
+      /* the table takes the room, and only a connection notice stays */
+      var notice = room.lost || room.notice ? '<p class="note roomnote" role="status">' + esc(room.lost || room.notice) + '</p>' : '';
+      return '<div class="play nocoach"><div class="tablecol">' + barHtml(room) + notice + '<div class="scroll">' + kit.feltHtml() + '</div>' + actionsHtml(room, v) + '</div>' +
+        '<div class="coachoff"><button class="btn ghost small" data-do="coachview">Show coach</button></div></div>';
+    }
+    var panel = (room.table.settings.hints ? '<button class="btn ghost small hidecoach" data-do="coachview">Hide coach</button>' : '') + panelHtml(room);
     return '<div class="play"><div class="tablecol">' + barHtml(room) + '<div class="scroll">' + kit.feltHtml() + '</div>' + actionsHtml(room, v) + '</div>' +
       '<aside class="coach" aria-label="' + (room.table.settings.hints ? 'Coach' : 'Hand review') + '">' + panel + '</aside></div>';
   };
@@ -425,7 +435,16 @@
     rfold: function () { act('fold'); kit.render(); },
     rcall: function () { act('call'); kit.render(); },
     rraise: function () { act('raise'); kit.render(); },
-    rhint: function () { at.hand.hint = advise(at).why; redraw(); }
+    rhint: function () { at.hand.hint = advise(at).why; redraw(); },
+    coachview: function () {
+      var pressed = document.activeElement && document.activeElement.getAttribute('data-do') === 'coachview';
+      coachShown = !coachShown;
+      S.saveRoomCoach(coachShown);
+      kit.render();
+      /* focus moves to the button that turns it back, the one this screen width shows */
+      var next = [].filter.call(app.querySelectorAll('[data-do="coachview"]'), function (b) { return b.offsetParent !== null; })[0];
+      if (pressed && next) next.focus({ preventScroll: true });
+    }
   });
 
   /* ---------- typing ---------- */
