@@ -65,9 +65,15 @@
     guess: function (seat) { return session.table.players[seat].tag; }
   };
 
+  /* A phone scrolls the whole screen and render() keeps that place, so a new hand or lesson asks for the top. */
+  function playToTop() {
+    var page = app.querySelector('.play');
+    if (page) page.scrollTop = 0;
+  }
+
   function deal() {
-    var t = session.table, page = app.querySelector('.play');
-    if (page) page.scrollTop = 0; /* a phone scrolls the whole screen: show the new hand */
+    var t = session.table;
+    playToTop();
     t.players.forEach(function (p, i) { if (i && p.stack <= 0) p.stack = settings.buyIn; });
     if (t.players[0].stack <= 0) t.players[0].stack = settings.buyIn; /* the Rebuy button */
     session.hand = { quiz: [], asked: {}, at: 0, picked: null, hint: false, moves: [], reads: {}, done: false, raiseTo: null };
@@ -466,6 +472,7 @@
     screen = 'lesson';
     run = !again && picks.length < L.decisions(l).length ? L.resume(l, picks) : new L.Run(l);
     lessonRuns++;
+    playToTop();
     lessonStep();
     window.scrollTo(0, 0);
   }
