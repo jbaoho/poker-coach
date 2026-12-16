@@ -213,7 +213,7 @@
     var middle = '<div class="middle"><div class="board">' + board + '</div>' +
       '<div class="pot"><small>Pot</small> ' + money(pot) + '</div>' + chipsHtml(S.breakdown(pot, settings.chips)) +
       '<div class="log">' + (t.log.slice(-3).map(function (e) { return '<div>' + esc(logText(e)) + '</div>'; }).join('') || 'Blinds ' + money(t.sb) + ' / ' + money(t.bb)) + '</div></div>';
-    return '<div class="tablewrap"><div class="felt"><div class="opps" style="--cols:' + Math.min(n, 5) + '">' + seats + '</div>' + middle + seatHtml(0) + '</div></div>';
+    return '<div class="tablewrap"><div class="felt' + (n >= 7 ? ' many' : '') + '"><div class="opps" style="--cols:' + Math.min(n, 5) + '">' + seats + '</div>' + middle + seatHtml(0) + '</div></div>';
   }
 
   function quickSizes(L) {
