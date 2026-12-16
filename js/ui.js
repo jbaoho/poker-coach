@@ -34,9 +34,10 @@
     return '<span class="card' + (s === 1 || s === 2 ? ' red' : '') + cls + '"' + at + ' role="img" aria-label="' + C.label(c) + '">' +
       '<b>' + C.rankText(C.rank(c)) + '</b><i>' + sym + '</i><u>' + sym + '</u></span>';
   }
+  /* A pale chip needs brass edge stripes: the usual card-stock ones would not show on it. */
+  function isLight(color) { return parseInt(color.slice(1, 3), 16) + parseInt(color.slice(3, 5), 16) > 380; }
   function chipHtml(chip) {
-    var light = parseInt(chip.color.slice(1, 3), 16) + parseInt(chip.color.slice(3, 5), 16) > 380;
-    return '<i class="chip' + (light ? ' light' : '') + '" style="--c:' + esc(chip.color) + '" title="' + esc(chip.name) + ' ' + money(chip.value) + '"></i>';
+    return '<i class="chip' + (isLight(chip.color) ? ' light' : '') + '" style="--c:' + esc(chip.color) + '" title="' + esc(chip.name) + ' ' + money(chip.value) + '"></i>';
   }
   function chipsHtml(list) {
     return '<div class="chips">' + list.filter(function (x) { return x.count; }).map(function (x) {
@@ -534,7 +535,7 @@
       '<p class="error" id="error" role="alert">' + esc(S.problem(s)) + '</p></div>' +
       '<section><h2>Money</h2>' + field('Buy-in ($)', moneyInput('buyIn', s.buyIn)) + field('Small blind ($)', moneyInput('smallBlind', s.smallBlind)) + field('Big blind ($)', moneyInput('bigBlind', s.bigBlind)) +
       '<h3>Chips: name, value, colour</h3>' + s.chips.map(function (c, i) {
-        return '<div class="chiprow"><label class="chip swatch" style="--c:' + esc(c.color) + '"><input type="color" aria-label="Chip colour" data-chip="color" data-i="' + i + '" value="' + esc(c.color) + '"></label>' +
+        return '<div class="chiprow"><label class="chip swatch' + (isLight(c.color) ? ' light' : '') + '" style="--c:' + esc(c.color) + '"><input type="color" aria-label="Chip colour" data-chip="color" data-i="' + i + '" value="' + esc(c.color) + '"></label>' +
           '<input type="text" aria-label="Chip name" data-chip="name" data-i="' + i + '" value="' + esc(c.name) + '">' +
           '<input type="number" aria-label="Chip value in dollars" step="0.01" min="0.01" data-chip="value" data-i="' + i + '" value="' + (c.value / 100).toFixed(2) + '">' +
           '<button class="x" data-do="removeChip" data-arg="' + i + '" aria-label="Remove chip">×</button></div>';
@@ -747,7 +748,10 @@
     if (chip) {
       var c = draft.chips[Number(el.getAttribute('data-i'))];
       c[chip] = chip === 'value' ? Math.round(Number(el.value) * 100) : el.value;
-      if (chip === 'color') el.parentNode.style.setProperty('--c', el.value);
+      if (chip === 'color') {
+        el.parentNode.style.setProperty('--c', el.value);
+        el.parentNode.classList.toggle('light', isLight(el.value));
+      }
     } else if (key) {
       if (key === 'coach') draft.coach = el.value;
       else if (key === 'seats') draft.seats = Number(el.value);
