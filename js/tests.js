@@ -477,7 +477,8 @@
     equal([run.picks, run.table.street], [[0, 1], 3]);
   });
 
-  /* Friends' rooms: the approved plan "Play with friends" (POC-19), part 1, checks 2, 4, 5 and 6. */
+  /* Friends' rooms: a shuffle every player can check, a dealer that sends each player only their own cards,
+     room codes for up to ten seats, and saved characters. */
   var D = PC.deal, R = PC.room;
 
   function ascii(text) { return new Uint8Array(text.split('').map(function (c) { return c.charCodeAt(0); })); }
@@ -658,9 +659,31 @@
     equal(verdict({}).why, 'the cards are not the ones this deck deals');
     seen.board = board;
     equal(verdict({}).text, 'Deck check: matches');
+    /* a dealer that adds bytes after seeing the players' could pick the deck */
+    var added = 'bytes were added for a seat that sent none';
+    equal(verdict({ bytes: Object.assign({}, reveal.bytes, { 3: reveal.bytes[1] }) }).why, added, 'a seat nobody was dealt in');
+    var bots = friends({ seats: 3, bots: true });
+    bots.send(bots.host, { t: 'start' });
+    bots.playOut();
+    var played = last(bots.host.got, 'reveal');
+    bots.host.client.receive(Object.assign({}, played, { bytes: Object.assign({ 1: played.bytes[0] }, played.bytes) }));
+    equal(last(bots.host.events, 'check').why, added, 'a bot\'s seat');
   });
 
-  /* the captain: hints at the friends' table are the host's toggle, chosen when the room is made */
+  test('an app reopened during the shuffle accepts the bytes of a player who has since dropped', function () {
+    var w = friends({});
+    var two = w.join(1), three = w.join(2);
+    /* one player's bytes never arrive, so the shuffle waits out its time */
+    var send = three.client.options.send;
+    three.client.options.send = function (m) { if (m.t !== 'bytes') send(m); };
+    w.send(w.host, { t: 'start' });
+    w.drop(two);
+    var back = w.join(0);
+    w.playOut();
+    equal([Object.keys(last(back.got, 'reveal').bytes), last(back.events, 'check').text], [['0', '1'], 'Deck check: matches']);
+  });
+
+  /* hints at a friends' table are the host's toggle, chosen when the room is made */
   test('the host\'s hints and clock choices reach every player and stay as made', function () {
     [[{ hints: false, clock: 0 }, false, 0], [{ hints: true, clock: 60 }, true, 60], [{}, true, 45]].forEach(function (row) {
       var w = friends(row[0]);
@@ -755,7 +778,7 @@
     equal([errors(three), w.state.seats[2]], [['removed'], null]);
   });
 
-  /* plan: each player gets only their own cards, also when a seat changes hands */
+  /* each player gets only their own cards, also when a seat changes hands */
   test('someone taking a seat after a hand is not sent the cards dealt to it', function () {
     var w = friends({});
     w.join(1);
@@ -768,6 +791,26 @@
     w.drop(late);
     w.join(3);
     equal([late.client.table.you.seat, late.got.filter(function (m) { return m.t === 'cards'; })], [2, []]);
+  });
+
+  /* a host can remove a player between hands, never fold the hand they are in */
+  test('a removed player keeps the hand they are in and leaves when it ends', function () {
+    [true, false].forEach(function (moves) {
+      var w = friends({});
+      var two = w.join(1);
+      w.join(2);
+      w.send(w.host, { t: 'start' });
+      while (w.actor() !== two) w.act(w.actor(), { type: two.client.table.hand.legal.canCheck ? 'check' : 'call' });
+      w.send(w.host, { t: 'remove', seat: 1 });
+      var from = w.now, taken = w.hand().table.log.length;
+      if (moves) w.act(two, { type: 'call' });
+      else w.tick();
+      var made = w.hand().table.log[taken];
+      /* their own call counts; silent, they are folded when the room's 45 seconds run out, not sooner */
+      equal([made.type, w.now - from], moves ? ['call', 0] : ['fold', 45000]);
+      w.playOut();
+      equal(w.state.seats[1], null);
+    });
   });
 
   test('a removed player cannot undo it, and a reconnect does not seat them again', function () {
@@ -814,7 +857,7 @@
     equal([w.now - since, w.state], [30 * 60 * 1000, null]);
   });
 
-  /* plan: the preview's characters, saved as they are picked; bots keep fixed ones */
+  /* characters are saved as they are picked; bots keep fixed ones */
   test('a character spec is kept whole, and its name cannot add markup', function () {
     var spec = { skin: 4, hair: 1, hairColor: 0, eyes: 5, mouth: 3, outfit: 1, outfitColor: 0, extra: 1, back: 1 };
     equal(PC.chibi.clean(spec), spec);

@@ -1,5 +1,5 @@
 /* The shuffle. The dealer shows the fingerprint of a secret before the players add their own random
-   bytes, so neither side can pick the deck, and everyone can rebuild it once the secret is shown. */
+   bytes, so neither the dealer nor a player can pick the deck on their own, and everyone can rebuild it once the secret is shown. */
 (function (PC) {
   'use strict';
   var C = PC.cards;
@@ -108,11 +108,15 @@
 
   /* The deck check. Returns '' when the revealed deal is the one that was played, else what differs.
      saw is what this player's app was shown during the hand:
-     {fingerprint, seats (in table order), button (a seat), board, shown: {seat: cards}, mine: {seat, cards}, sent (hex)} */
+     {fingerprint, seats (in table order), button (a seat), board, shown: {seat: cards}, mine: {seat, cards}, sent (hex),
+     from (the seats that could add bytes; left out by an app that never saw the shuffle)} */
   function verify(saw, reveal) {
     var secret = unhex(reveal.secret, 32), extras = secret && reveal.bytes && inSeatOrder(reveal.bytes);
     if (!extras) return 'the reveal is not readable';
     if (fingerprint(secret) !== saw.fingerprint) return 'the secret is not the one behind the fingerprint';
+    /* a dealer that could add bytes after seeing the players' could try deck after deck */
+    var from = saw.from && saw.from.map(String);
+    if (from && Object.keys(reveal.bytes).some(function (seat) { return from.indexOf(seat) < 0; })) return 'bytes were added for a seat that sent none';
     if (saw.sent && (!saw.mine || reveal.bytes[saw.mine.seat] !== saw.sent)) return 'your random bytes were left out';
     var d = deck(secret, extras), n = saw.seats.length, button = saw.seats.indexOf(saw.button);
     function hole(seat) {

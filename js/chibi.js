@@ -121,7 +121,7 @@
     skin: SKIN.length, hair: PARTS.hair.length, hairColor: HAIR.length, eyes: PARTS.eyes.length, mouth: PARTS.mouth.length,
     outfit: PARTS.outfit.length, outfitColor: CLOTH.length, extra: PARTS.extra.length, back: BACK.length
   };
-  /* the look submitted from the plan's preview */
+  /* what someone sits down with before designing their own */
   var DEFAULT = { skin: 1, hair: 0, hairColor: 1, eyes: 0, mouth: 1, outfit: 0, outfitColor: 2, extra: 4, back: 0 };
 
   /* A whole spec from anything, such as saved or received data: a bad part falls back to the default. */

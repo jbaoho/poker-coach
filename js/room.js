@@ -278,7 +278,8 @@
   /* When the dealer moves for the player to act; null while it only waits for them. */
   Dealer.prototype.moveAt = function () {
     var s = this.state, h = s.hand, seat = s.seats[h.seats[h.table.toAct]];
-    if (seat.bot || seat.leaving) return h.actAt;
+    /* someone the host removed plays the hand out: a removal must not fold it for them */
+    if (seat.bot || seat.leaving === 'left') return h.actAt;
     var person = s.people[seat.id];
     if (person && person.online) return h.clockAt;
     var away = Math.max(h.actAt, (person ? person.offlineAt : 0) + GRACE);
@@ -430,6 +431,8 @@
     if (!h) return view;
     var hand = view.hand = { no: h.no, phase: h.phase, fingerprint: h.fingerprint, seats: h.seats };
     var table = h.table;
+    /* whoever reconnects during the shuffle still learns whose bytes are already in */
+    if (h.phase === 'shuffle') hand.gave = Object.keys(h.bytes).map(Number);
     if (!table) return view;
     function seatAt(index) { return h.seats[index]; }
     hand.button = h.button;
@@ -510,6 +513,14 @@
       seen.skipped = h.phase !== 'shuffle' && !!earlier && (!earlier.hand || earlier.hand.no < h.no) && h.seats.indexOf(m.you.seat) >= 0;
     } else if (seen.fingerprint !== h.fingerprint) seen.changed = true;
     if (h.phase === 'shuffle') {
+      /* The seats a reveal may name: players seen connected while the shuffle ran. Bytes already in count
+         only on the first look, before this app has sent its own. */
+      var first = !seen.from;
+      seen.from = seen.from || [];
+      h.seats.forEach(function (i) {
+        var seat = m.seats[i];
+        if (seat && !seat.bot && (seat.online || (first && h.gave.indexOf(i) >= 0)) && seen.from.indexOf(i) < 0) seen.from.push(i);
+      });
       if (h.seats.indexOf(m.you.seat) < 0) return;
       seen.sent = seen.sent || D.hex(D.random(16));
       this.options.send({ t: 'bytes', hand: h.no, bytes: seen.sent });
