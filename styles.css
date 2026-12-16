@@ -333,8 +333,25 @@ body:has(.home) { background: radial-gradient(ellipse 90% 420px at 80% -40px, rg
   .log div:not(:last-child) { display: block; }
 }
 
+/* ---------- loading screen ---------- */
+.intro { position: fixed; inset: 0; z-index: 10; overflow: hidden; touch-action: none; background: radial-gradient(ellipse at 50% 56%, #2A1418 0%, #141416 55%, #0A0A0B 100%); transition: opacity 250ms ease; }
+.intro.out { opacity: 0; }
+html:has(.intro) { overflow: hidden; }
+.intro canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+/* below the middle, and below the pile of cards on a short screen */
+.intro .title { position: absolute; left: 0; right: 0; top: max(64%, calc(56% + 52px)); text-align: center; opacity: 0; transform: translateY(12px); transition: opacity 400ms var(--ease-out), transform 400ms var(--ease-out); }
+.intro .title.on { opacity: 1; transform: none; }
+.intro h1 { font-size: 64px; }
+.intro .title p { margin-top: 8px; color: var(--mute); }
+.intro .skip { position: absolute; z-index: 1; right: max(10px, env(safe-area-inset-right)); bottom: max(8px, env(safe-area-inset-bottom)); min-width: 44px; min-height: 44px; background: none; border: 0; color: var(--mute); font-size: 13px; text-decoration: underline; }
+@media (min-width: 900px) {
+  .intro h1 { font-size: 88px; }
+  .intro .title { top: max(64%, calc(56% + 66px)); }
+}
+
 /* reduced motion: fades stay, movement goes (the card trick is stilled by ui.js) */
 @media (prefers-reduced-motion: reduce) {
   .card.deal, #pop .box { animation-name: fade; }
   .btn:active:not(:disabled) { transform: none; }
+  .intro .title { transform: none; transition: opacity 300ms ease; }
 }
