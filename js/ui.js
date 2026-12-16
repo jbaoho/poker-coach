@@ -80,7 +80,7 @@
     session.hand = { quiz: [], asked: {}, at: 0, picked: null, hint: false, moves: [], reads: {}, done: false, raiseTo: null };
     session.notes = [];
     session.deals = (session.deals || 0) + 1;
-    t.startHand();
+    t.startHand({ deck: PC.deal.fresh() });
     step();
   }
 

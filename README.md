@@ -4,3 +4,19 @@ A no-limit Texas Hold'em trainer. Double-click `index.html` to play: no install,
 Play money only. Settings and progress are saved in the browser.
 
 `tests.html` runs the checks.
+
+## Friends' rooms
+
+The dealer and connection for playing with friends are in `js/room.js`; the screens for them are not built yet.
+Only a room uses the network: it connects to a small server in `server/`, a Cloudflare Worker with one
+Durable Object per room, which deploys from `main`.
+
+Every hand, solo or with friends, is shuffled by `js/deal.js` from `crypto.getRandomValues`. In a room the
+server seals each of the 52 cards on its own with SHA-256 and sends every player the seals before they add
+their own random bytes, which decide where each sealed card goes. An app is only ever sent what opens the
+cards its player may see: their own, the board, and hands shown at showdown or by choice afterwards. After
+the hand each app checks those against the seals, so folded cards stay sealed. The server itself knows every
+card, a card nobody opens is never checked, and the check trusts that every player was shown the same seals
+and bytes.
+
+`node server/journey.mjs` checks rooms end to end in Cloudflare's local runtime.
