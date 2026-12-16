@@ -218,7 +218,7 @@
       pot: function () { return dealt ? h.pot : 0; }, result: dealt && over ? { showdown: Object.keys(h.shown || {}).length > 1 } : null
     };
     return {
-      room: true, table: table, deals: h ? h.no : 0, odds: record && record.odds,
+      room: true, table: table, record: record, odds: record && record.odds,
       note: h ? 'Deck fingerprint ' + h.fingerprint.slice(0, 12).replace(/(.{4})(?=.)/g, '$1 ') : '',
       clock: room.clockEnds === null ? null : clockText
     };
