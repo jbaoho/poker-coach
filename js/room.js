@@ -1,7 +1,7 @@
 /* Friends' rooms. Dealer runs a room on the server; Client is a player's end of the connection.
-   App to dealer: hello, sit, start, act, bytes, rebuy, remove, leave.
-   Dealer to app: table (public state), cards (your two only), reveal, error.
-   The client emits check once it has rebuilt the deck from a reveal. */
+   App to dealer: hello, sit, start, act, bytes, show, rebuy, remove, leave.
+   Dealer to app: table (public state), cards (your two only, with what opens them), error.
+   The client emits check once a hand is over and it has matched every card it saw to its seal. */
 (function (PC) {
   'use strict';
   var D = PC.deal;
@@ -92,7 +92,7 @@
     if (m.t === 'hello') return this.hello(conn, m);
     var id = conn.id;
     if (!id || !this.state || !this.state.people[id]) return;
-    var act = { sit: this.sit, start: this.start, act: this.act, bytes: this.bytes, rebuy: this.rebuy, remove: this.remove, leave: this.leave };
+    var act = { sit: this.sit, start: this.start, act: this.act, bytes: this.bytes, show: this.show, rebuy: this.rebuy, remove: this.remove, leave: this.leave };
     if (Object.prototype.hasOwnProperty.call(act, m.t)) act[m.t].call(this, id, m);
   };
 
@@ -201,19 +201,19 @@
     this.shuffle();
   };
 
-  /* Commits to a deck by its secret's fingerprint, then waits for the players' bytes. */
+  /* Seals a deck, then waits for the players' bytes. */
   Dealer.prototype.shuffle = function () {
     var s = this.state;
     s.next = null;
     if (s.settings.bots) this.fillBots();
     s.seats.forEach(function (seat) { if (seat && seat.bot && seat.stack <= 0) seat.stack = s.settings.buyIn; });
     if (!this.canDeal()) return this.publish();
-    var secret = D.random(32);
+    var secret = D.random(32), seals = D.seals(secret);
     var seats = this.ready();
     /* who was dealt in is kept by id: a seat can change hands before the next deal */
     s.hand = {
-      no: ++s.handNo, phase: 'shuffle', seats: seats, ids: seats.map(function (i) { return s.seats[i].id; }), secret: D.hex(secret), fingerprint: D.fingerprint(secret),
-      bytes: {}, due: this.io.now() + BYTES_WAIT, table: null, button: null
+      no: ++s.handNo, phase: 'shuffle', seats: seats, ids: seats.map(function (i) { return s.seats[i].id; }), secret: D.hex(secret), seals: seals, fingerprint: D.fingerprint(seals),
+      bytes: {}, due: this.io.now() + BYTES_WAIT, table: null, button: null, order: null, showed: []
     };
     this.publish();
   };
@@ -248,12 +248,14 @@
     var before = h.seats.filter(function (seat) { return seat <= s.button; }).length - 1;
     options.button = before < 0 ? players.length - 1 : before;
     var table = new PC.engine.Table(players, options);
-    table.startHand({ deck: D.deck(D.unhex(h.secret, 32), D.inSeatOrder(h.bytes)) });
+    var sealed = D.deck(D.unhex(h.secret, 32));
+    h.order = D.arrange(h.seals, D.inSeatOrder(h.bytes));
+    table.startHand({ deck: h.order.map(function (at) { return sealed[at]; }) });
     s.button = h.button = h.seats[table.button];
     h.phase = 'play';
     h.due = null;
     this.keep(table);
-    /* cards go first: blinds that put everyone all-in end the hand at once, with its reveal */
+    /* cards go first: blinds that put everyone all-in end the hand at once, and it is checked then */
     var self = this;
     h.ids.forEach(function (id) { if (id) self.sendCards(id); });
     this.turn(table);
@@ -264,7 +266,29 @@
     var h = this.state.hand;
     if (!h || h.phase === 'shuffle' || !this.online(id)) return;
     var at = h.ids.indexOf(id);
-    if (at >= 0) this.io.send(id, { t: 'cards', hand: h.no, seat: h.seats[at], cards: h.table.players[at].hole });
+    if (at >= 0) this.io.send(id, { t: 'cards', hand: h.no, seat: h.seats[at], cards: h.table.players[at].hole, salts: this.holeSalts(at) });
+  };
+
+  /* What opens the card at a place in this hand's deck. */
+  Dealer.prototype.salt = function (place) {
+    var h = this.state.hand;
+    return D.salt(D.unhex(h.secret, 32), h.order[place]);
+  };
+  Dealer.prototype.holeSalts = function (player) {
+    var h = this.state.hand, self = this;
+    return D.holePlaces(player, h.table.button, h.seats.length).map(function (place) { return self.salt(place); });
+  };
+
+  /* After the hand, a player may open their own two cards to everyone: folded ones, or ones that won
+     without a showdown. */
+  Dealer.prototype.show = function (id, m) {
+    var h = this.state.hand;
+    if (!h || h.phase !== 'over' || m.hand !== h.no) return;
+    var at = h.ids.indexOf(id);
+    /* only while still in that seat: the cards are listed under it */
+    if (at < 0 || this.seatOf(id) !== h.seats[at] || h.showed.indexOf(at) >= 0) return;
+    h.showed.push(at);
+    this.publish();
   };
 
   /* Starts the clocks for whoever is to act, or ends the hand. */
@@ -313,8 +337,6 @@
     h.actAt = h.clockAt = null;
     h.seats.forEach(function (i, at) { s.seats[i].stack = table.players[at].stack; });
     this.publish();
-    var reveal = { t: 'reveal', hand: h.no, secret: h.secret, bytes: h.bytes }, io = this.io;
-    this.each(function (id) { io.send(id, reveal); });
     var self = this, changed = false;
     s.seats.forEach(function (seat, i) {
       if (seat && (seat.leaving || seat.pending)) { self.vacate(i); changed = true; }
@@ -429,7 +451,7 @@
       hand: null
     };
     if (!h) return view;
-    var hand = view.hand = { no: h.no, phase: h.phase, fingerprint: h.fingerprint, seats: h.seats };
+    var hand = view.hand = { no: h.no, phase: h.phase, fingerprint: h.fingerprint, seals: h.seals, seats: h.seats };
     var table = h.table;
     /* whoever reconnects during the shuffle still learns whose bytes are already in */
     if (h.phase === 'shuffle') hand.gave = Object.keys(h.bytes).map(Number);
@@ -446,9 +468,16 @@
       hand.players[seatAt(i)] = { stack: p.stack, bet: p.bet, folded: p.folded, allIn: p.allIn, won: p.won };
     });
     hand.log = table.log.map(function (e) { return Object.assign({}, e, { seat: seatAt(e.seat) }); });
+    hand.bytes = h.bytes;
+    hand.boardSalts = table.board.map(function (card, i) { return self.salt(2 * h.seats.length + i); });
     hand.shown = {};
-    if (h.phase === 'over' && table.result.showdown) {
-      table.players.forEach(function (p, i) { if (!p.folded) hand.shown[seatAt(i)] = p.hole; });
+    hand.shownSalts = {};
+    if (h.phase === 'over') {
+      table.players.forEach(function (p, i) {
+        if (!(table.result.showdown && !p.folded) && h.showed.indexOf(i) < 0) return;
+        hand.shown[seatAt(i)] = p.hole;
+        hand.shownSalts[seatAt(i)] = self.holeSalts(i);
+      });
     }
     hand.toAct = -1;
     if (h.phase === 'play') {
@@ -470,7 +499,8 @@
 
   /* options: {id, name, character, create (settings, when hosting), send(message), on(event)}.
      Call open() on each new connection and receive() for each message. Every dealer message is passed
-     to on() as it is, and after a reveal so is {t: 'check', hand, ok, text, why}. */
+     to on() as it is, and once a hand is over, and again when more cards are shown, so is
+     {t: 'check', hand, ok, text, why}. */
   function Client(options) {
     this.options = options;
     this.create = options.create;
@@ -488,10 +518,10 @@
 
   Client.prototype.receive = function (m) {
     if (m.t === 'table') this.seeTable(m);
-    else if (m.t === 'cards') this.hand(m.hand).mine = { seat: m.seat, cards: m.cards };
+    else if (m.t === 'cards') this.hand(m.hand).mine = { seat: m.seat, cards: m.cards, salts: m.salts };
     else if (m.t === 'error' && m.code === 'removed') this.removed = true;
     this.options.on(m);
-    if (m.t === 'reveal') this.check(m);
+    if (m.t === 'table' && m.hand && m.hand.phase === 'over') this.check(m.hand.no);
   };
 
   Client.prototype.hand = function (no) {
@@ -507,13 +537,17 @@
     this.create = undefined;
     if (!h) return;
     var seen = this.hand(h.no);
-    if (!seen.fingerprint) {
-      seen.fingerprint = h.fingerprint;
-      /* connected before this hand, yet first told of it once dealt: the dealer skipped the commitment */
+    /* what was first shown is what the hand is checked against */
+    if (!seen.seals) {
+      seen.seals = h.seals;
+      seen.seats = h.seats;
+      /* connected before this hand, yet first told of it once dealt: the dealer skipped the seals */
       seen.skipped = h.phase !== 'shuffle' && !!earlier && (!earlier.hand || earlier.hand.no < h.no) && h.seats.indexOf(m.you.seat) >= 0;
-    } else if (seen.fingerprint !== h.fingerprint) seen.changed = true;
+    }
+    /* someone who joins once a hand is over saw nothing to check */
+    if (h.phase !== 'over') seen.live = true;
     if (h.phase === 'shuffle') {
-      /* The seats a reveal may name: players seen connected while the shuffle ran. Bytes already in count
+      /* The seats whose bytes may count: players seen connected while the shuffle ran. Bytes already in count
          only on the first look, before this app has sent its own. */
       var first = !seen.from;
       seen.from = seen.from || [];
@@ -522,24 +556,25 @@
         if (seat && !seat.bot && (seat.online || (first && h.gave.indexOf(i) >= 0)) && seen.from.indexOf(i) < 0) seen.from.push(i);
       });
       if (h.seats.indexOf(m.you.seat) < 0) return;
+      seen.seat = m.you.seat;
       seen.sent = seen.sent || D.hex(D.random(16));
       this.options.send({ t: 'bytes', hand: h.no, bytes: seen.sent });
       return;
     }
-    seen.seats = seen.seats || h.seats;
     seen.button = seen.button === undefined ? h.button : seen.button;
+    seen.bytes = h.bytes;
     seen.board = h.board;
+    seen.boardSalts = h.boardSalts;
     seen.shown = h.shown;
+    seen.shownSalts = h.shownSalts;
   };
 
-  Client.prototype.check = function (reveal) {
-    var seen = this.hands[reveal.hand];
-    /* someone who joined after this hand saw nothing to check it against */
-    if (!seen || !seen.seats) return;
-    var why = seen.changed ? 'the fingerprint changed during the hand'
-      : seen.skipped ? 'the fingerprint was not shown before the deal'
-        : D.verify(seen, reveal);
-    this.options.on({ t: 'check', hand: reveal.hand, ok: !why, text: why ? 'Deck check: does not match' : 'Deck check: matches', why: why });
+  Client.prototype.check = function (no) {
+    var seen = this.hands[no], shown = Object.keys(seen.shown).length;
+    if (!seen.live || seen.checked === shown) return;
+    seen.checked = shown;
+    var why = seen.skipped ? 'the seals were not shown before the deal' : D.verify(seen);
+    this.options.on({ t: 'check', hand: no, ok: !why, text: why ? 'Deck check: does not match' : 'Deck check: matches', why: why });
   };
 
   /* The browser's id in rooms: whoever holds it holds the seat, so it is never shown to others. */

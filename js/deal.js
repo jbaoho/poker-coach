@@ -1,7 +1,11 @@
-/* The shuffle. The dealer shows the fingerprint of a secret before the players add their own random
-   bytes, and everyone can rebuild the deck once the secret is shown. While every dealt player is a real
-   person connected through the shuffle, neither the dealer nor one player can pick the deck. A dealer
-   that supplies a seat's bytes itself, for an away player or a seat of its own, chooses them last and can. */
+/* The shuffle. Before each hand the dealer seals all 52 cards, each on its own, and shows every player
+   the seals. Only then do the players add their own random bytes, which decide which sealed card goes to
+   which place. A player is sent the opening of their own cards, everyone the openings of the board and of
+   hands shown at the table, so folded cards stay sealed. An unopened card is never checked: a dealer that
+   sealed a card twice cannot aim it, and is caught once both copies are seen.
+   While every dealt player is a real person connected through the shuffle, neither the dealer nor one
+   player can pick the order. A dealer that supplies a seat's bytes itself, for an away player or a seat
+   of its own, chooses them last and can. */
 (function (PC) {
   'use strict';
   var C = PC.cards;
@@ -98,7 +102,34 @@
   /* A deck nobody else needs to check, for solo play. */
   function fresh() { return deck(random(32)); }
 
-  function fingerprint(secret) { return hex(sha256(secret)); }
+  /* The bytes that open the card sealed at a position. They come from the hand's secret, which is never
+     sent: one opening tells nothing about another. */
+  function salt(secret, at) {
+    var input = new Uint8Array(secret.length + 1);
+    input.set(secret);
+    input[secret.length] = at;
+    return hex(sha256(input).subarray(0, 16));
+  }
+
+  /* SHA-256 of the position, the card and the 16 bytes; null if those are not readable. */
+  function seal(at, card, opening) {
+    var bytes = unhex(opening, 16);
+    if (!bytes) return null;
+    var input = new Uint8Array(18);
+    input[0] = at; input[1] = card;
+    input.set(bytes, 2);
+    return hex(sha256(input));
+  }
+
+  /* The 52 seals: the secret shuffles which card is sealed at each position. */
+  function seals(secret) {
+    return deck(secret).map(function (card, at) { return seal(at, card, salt(secret, at)); });
+  }
+
+  /* One short value that stands for all the seals. */
+  function fingerprint(list) {
+    return hex(sha256(Uint8Array.from(list.join(''), function (c) { return c.charCodeAt(0); })));
+  }
 
   /* Player bytes {seat: hex} as the list the shuffle takes; null if any is malformed. */
   function inSeatOrder(bytes) {
@@ -106,34 +137,49 @@
     return list.indexOf(null) < 0 ? list : null;
   }
 
-  function same(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
+  /* Which sealed position fills each place of the deck. The players' bytes come after the seals, so the
+     dealer cannot seal a card for a place. */
+  function arrange(list, extras) { return deck(unhex(fingerprint(list), 32), extras); }
 
-  /* The deck check. Returns '' when the revealed deal is the one that was played, else what differs.
-     saw is what this player's app was shown during the hand:
-     {fingerprint, seats (in table order), button (a seat), board, shown: {seat: cards}, mine: {seat, cards}, sent (hex),
+  /* The two places of a player's cards: one each from left of the button, then a second. */
+  function holePlaces(player, button, players) {
+    var first = (player - button - 1 + players) % players;
+    return [first, players + first];
+  }
+
+  /* The deck check. Returns '' when every card this app saw is the one sealed at its place, else what
+     differs. saw is what the app was shown:
+     {seals, seats (in table order), button (a seat), bytes: {seat: hex}, board, boardSalts,
+     shown: {seat: cards}, shownSalts: {seat: salts}, mine: {seat, cards, salts}, seat (own), sent (hex),
      from (the seats that could add bytes; left out by an app that never saw the shuffle)} */
-  function verify(saw, reveal) {
-    var secret = unhex(reveal.secret, 32), extras = secret && reveal.bytes && inSeatOrder(reveal.bytes);
-    if (!extras) return 'the reveal is not readable';
-    if (fingerprint(secret) !== saw.fingerprint) return 'the secret is not the one behind the fingerprint';
-    /* a dealer that could add bytes after seeing the players' could try deck after deck */
+  function verify(saw) {
+    var extras = saw.bytes && inSeatOrder(saw.bytes);
+    if (!extras || !saw.seals || saw.seals.length !== 52) return 'the deal is not readable';
+    /* a dealer that could add bytes after seeing the players' could try order after order */
     var from = saw.from && saw.from.map(String);
-    if (from && Object.keys(reveal.bytes).some(function (seat) { return from.indexOf(seat) < 0; })) return 'bytes were added for a seat that sent none';
-    if (saw.sent && (!saw.mine || reveal.bytes[saw.mine.seat] !== saw.sent)) return 'your random bytes were left out';
-    var d = deck(secret, extras), n = saw.seats.length, button = saw.seats.indexOf(saw.button);
-    function hole(seat) {
-      var first = (saw.seats.indexOf(seat) - button - 1 + n) % n;
-      return [d[first], d[n + first]];
+    if (from && Object.keys(saw.bytes).some(function (seat) { return from.indexOf(seat) < 0; })) return 'bytes were added for a seat that sent none';
+    if (saw.sent && saw.bytes[saw.seat] !== saw.sent) return 'your random bytes were left out';
+    var order = arrange(saw.seals, extras), n = saw.seats.length, button = saw.seats.indexOf(saw.button);
+    var opened = [];
+    function hand(seat, cards, salts) {
+      holePlaces(saw.seats.indexOf(seat), button, n).forEach(function (place, i) { opened.push([place, cards[i], salts[i]]); });
     }
-    var hands = Object.assign({}, saw.shown);
-    if (saw.mine) hands[saw.mine.seat] = saw.mine.cards;
-    var wrong = Object.keys(hands).some(function (seat) { return !same(hands[seat], hole(Number(seat))); });
-    if (wrong || !same(saw.board, d.slice(2 * n, 2 * n + saw.board.length))) return 'the cards are not the ones this deck deals';
+    Object.keys(saw.shown).forEach(function (seat) { hand(Number(seat), saw.shown[seat], saw.shownSalts[seat] || []); });
+    if (saw.mine) hand(saw.mine.seat, saw.mine.cards, saw.mine.salts);
+    saw.board.forEach(function (card, i) { opened.push([2 * n + i, card, saw.boardSalts[i]]); });
+    var places = {};
+    for (var i = 0; i < opened.length; i++) {
+      var place = opened[i][0], card = opened[i][1], at = order[place];
+      if (seal(at, card, opened[i][2]) !== saw.seals[at]) return 'the cards are not the ones that were sealed';
+      if (places[card] !== undefined && places[card] !== place) return 'a card was dealt twice';
+      places[card] = place;
+    }
     return '';
   }
 
   PC.deal = {
     sha256: sha256, hex: hex, unhex: unhex, random: random, below: below, deck: deck, fresh: fresh,
-    fingerprint: fingerprint, inSeatOrder: inSeatOrder, verify: verify
+    salt: salt, seal: seal, seals: seals, fingerprint: fingerprint, inSeatOrder: inSeatOrder, arrange: arrange,
+    holePlaces: holePlaces, verify: verify
   };
 })(window.PC = window.PC || {});

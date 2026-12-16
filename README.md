@@ -12,8 +12,10 @@ Only a room uses the network: it connects to a small server in `server/`, a Clou
 Durable Object per room, which deploys from `main`.
 
 Every hand, solo or with friends, is shuffled by `js/deal.js` from `crypto.getRandomValues`. In a room the
-server shows the SHA-256 fingerprint of its secret before the players add their own random bytes. After the
-hand it reveals both, and each player's app rebuilds the deck to check it. The reveal lets anyone who looks
-work out every card of that finished hand, folded ones too.
+server seals each of the 52 cards on its own with SHA-256 and sends every player the seals before they add
+their own random bytes, which decide where each sealed card goes. An app is only ever sent what opens the
+cards its player may see: their own, the board, and hands shown at showdown or by choice afterwards. After
+the hand each app checks those against the seals, so folded cards stay sealed. The server itself knows every
+card, and a card nobody opens is never checked.
 
 `node server/journey.mjs` checks rooms end to end in Cloudflare's local runtime.

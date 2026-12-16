@@ -497,6 +497,17 @@
     equal(D.deck(secret, [new Uint8Array(16).fill(0xaa), new Uint8Array(16).fill(0xbb)]),
       h('3c Ts 2h 4h 2s Qh 9d Ad 2c Qs 3d 4s 5d Js 7h 6h 4d 9h Jd Tc Kd 7s 9c Ah 6s 8s 7c 5s Ac 7d Kh Jh 3h Kc 8c 8h Jc Ks 3s Th 2d 5h 4c 6d 9s Qd 6c Qc Td As 8d 5c'));
   });
+  /* also from a separate implementation: any other program must be able to check a deal */
+  test('a sealed deal follows typed values', function () {
+    var secret = new Uint8Array(32).map(function (x, i) { return i; });
+    var seals = D.seals(secret), sealed = D.deck(secret);
+    equal([D.salt(secret, 0), seals[0], D.fingerprint(seals)], ['1b170dcb8d81735abf2c1e096158e067',
+      '222a9908a3d4f5838b95c56235ab3cecc4a9aa221849a391093afb94346bddce',
+      '5eb38afa45f6eea3b2c554541521c8bd3b9d0e6d4cf6256855268313e2e761d6']);
+    var order = D.arrange(seals, [new Uint8Array(16).fill(0xaa), new Uint8Array(16).fill(0xbb)]);
+    equal(order.map(function (at) { return sealed[at]; }),
+      h('5s 6s 2s 2d Ks 9d Jh 3c Kh Jd 6c 8s 3h 9s 5d 6d 7h Ts Kc Jc Th Js Qs 9h 4h 4s 5h 3d 3s As Tc Ad 4d 7c 9c Qh 7d 8d Ah Td Kd 5c Qc 2c 8h Ac 6h 4c Qd 2h 8c 7s'));
+  });
   /* rejection sampling: 2^32 leaves 48 over a multiple of 52, so those top words are not used */
   test('a word past the last full multiple of 52 is thrown away', function () {
     var list = [4294967295, 4294967248, 4294967247];
@@ -608,14 +619,17 @@
   test('ten players get only their own cards, and no one is told another player\'s browser id', function () {
     var w = friends({ seats: 10 });
     for (var n = 1; n < 10; n++) w.join(n);
-    var dealt = [];
+    var dealt = [], secrets = [];
     w.send(w.host, { t: 'start' });
     for (var hand = 0; hand < 20; hand++) {
       w.players.forEach(function (p) { if (w.state.seats[p.n].stack === 0) w.send(p, { t: 'rebuy' }); });
       if (hand) w.send(w.host, { t: 'start' });
       equal(w.hand().no, hand + 1);
+      /* someone folds every hand, so some cards are never seen */
+      w.act(w.actor(), { type: 'fold' });
       w.playOut(hand % 4 === 3);
       var table = w.hand().table;
+      secrets.push(w.hand().secret);
       w.hand().seats.forEach(function (seat, at) { dealt[seat] = table.players[at].hole; });
       w.players.forEach(function (p) {
         var mine = p.got.filter(function (m) { return m.t === 'cards' && m.hand === hand + 1; });
@@ -628,46 +642,110 @@
         var text = JSON.stringify(m);
         w.players.forEach(function (q) { ok(q === p || text.indexOf(q.id) < 0, 'seat ' + p.n + ' was told the id of seat ' + q.n); });
         if (m.t !== 'table' || !m.hand) return;
-        ok(!/"(hole|deck|secret|bytes)"/.test(text), 'a table message holds hidden data');
+        ok(!/"(hole|deck|secret)"/.test(text), 'a table message holds hidden data');
         if (m.hand.phase !== 'over') equal(m.hand.shown || {}, {}, 'cards shown during a hand');
         else Object.keys(m.hand.shown).forEach(function (seat) { ok(!m.hand.players[seat].folded, 'a folded hand was shown'); });
       });
     });
+    /* cards nobody saw stay sealed: what opens them never reaches another player */
+    var told = w.players.map(function (p) { return JSON.stringify(p.got); });
+    var sealedHands = 0;
+    w.players.forEach(function (owner) {
+      owner.got.filter(function (m) { return m.t === 'cards'; }).forEach(function (mine) {
+        var shown = owner.got.some(function (m) { return m.t === 'table' && m.hand && m.hand.no === mine.hand && !!m.hand.shown && owner.n in m.hand.shown; });
+        if (shown) return;
+        sealedHands++;
+        w.players.forEach(function (p) {
+          if (p !== owner) mine.salts.forEach(function (salt) { ok(told[p.n].indexOf(salt) < 0, 'seat ' + p.n + ' can open seat ' + owner.n + ', hand ' + mine.hand); });
+        });
+      });
+    });
+    ok(sealedHands > 0, 'some hands were never shown');
+    secrets.forEach(function (secret) { told.forEach(function (text) { ok(text.indexOf(secret) < 0, 'a secret was sent'); }); });
   });
 
-  test('every app finds the deck matches, and a changed reveal does not', function () {
+  test('every app finds the deck matches, and a changed deal does not', function () {
     var w = friends({});
-    var other = w.join(1), third = w.join(2);
+    w.join(1);
+    w.join(2);
     w.send(w.host, { t: 'start' });
     w.playOut();
-    var reveal = last(w.host.got, 'reveal'), seen = w.host.client.hands[1];
+    var seen = w.host.client.hands[1];
     w.players.forEach(function (p) {
       equal(p.events.filter(function (e) { return e.t === 'check'; }).map(function (e) { return e.text; }), ['Deck check: matches'], 'seat ' + p.n);
     });
-    equal(Object.keys(reveal.bytes), ['0', '1', '2'], 'every player added bytes');
+    equal(Object.keys(seen.bytes), ['0', '1', '2'], 'every player added bytes');
     function flip(text) { return (text[0] === '0' ? '1' : '0') + text.slice(1); }
-    function verdict(changes) {
-      var copy = Object.assign(JSON.parse(JSON.stringify(reveal)), changes);
-      w.host.client.receive(copy);
-      return last(w.host.events, 'check');
+    function verdict(change) {
+      var copy = JSON.parse(JSON.stringify(seen));
+      change(copy);
+      return D.verify(copy);
     }
-    equal(verdict({ secret: flip(reveal.secret) }).why, 'the secret is not the one behind the fingerprint');
-    equal(verdict({ bytes: Object.assign({}, reveal.bytes, { 0: flip(reveal.bytes[0]) }) }).why, 'your random bytes were left out');
-    equal(verdict({ bytes: Object.assign({}, reveal.bytes, { 1: flip(reveal.bytes[1]) }) }).text, 'Deck check: does not match');
-    var board = seen.board;
-    seen.board = [board[1], board[0]].concat(board.slice(2));
-    equal(verdict({}).why, 'the cards are not the ones this deck deals');
-    seen.board = board;
-    equal(verdict({}).text, 'Deck check: matches');
-    /* a dealer that adds bytes after seeing the players' could pick the deck */
+    var sealed = 'the cards are not the ones that were sealed';
+    equal(verdict(function () {}), '');
+    equal(verdict(function (c) { c.bytes[0] = flip(c.bytes[0]); }), 'your random bytes were left out');
+    equal(verdict(function (c) { c.bytes[1] = flip(c.bytes[1]); }), sealed, 'another player\'s bytes changed');
+    equal(verdict(function (c) { c.board = [c.board[1], c.board[0]].concat(c.board.slice(2)); }), sealed, 'the board');
+    equal(verdict(function (c) { c.mine.cards[0] = (c.mine.cards[0] + 1) % 52; }), sealed, 'a card of your own');
+    equal(verdict(function (c) { c.boardSalts[0] = flip(c.boardSalts[0]); }), sealed, 'an opening');
+    /* a dealer that adds bytes after seeing the players' could pick the order */
     var added = 'bytes were added for a seat that sent none';
-    equal(verdict({ bytes: Object.assign({}, reveal.bytes, { 3: reveal.bytes[1] }) }).why, added, 'a seat nobody was dealt in');
+    equal(verdict(function (c) { c.bytes[3] = c.bytes[1]; }), added, 'a seat nobody was dealt in');
     var bots = friends({ seats: 3, bots: true });
     bots.send(bots.host, { t: 'start' });
     bots.playOut();
-    var played = last(bots.host.got, 'reveal');
-    bots.host.client.receive(Object.assign({}, played, { bytes: Object.assign({ 1: played.bytes[0] }, played.bytes) }));
-    equal(last(bots.host.events, 'check').why, added, 'a bot\'s seat');
+    var played = JSON.parse(JSON.stringify(bots.host.client.hands[1]));
+    played.bytes[1] = played.bytes[0];
+    equal(D.verify(played), added, 'a bot\'s seat');
+  });
+
+  test('a card sealed twice is caught once both copies are seen', function () {
+    var secret = new Uint8Array(32), bytes = { 0: D.hex(new Uint8Array(16)) };
+    var seals = D.deck(secret).map(function (card, at) { return D.seal(at, 0, D.salt(secret, at)); });
+    var order = D.arrange(seals, D.inSeatOrder(bytes));
+    var salts = D.holePlaces(0, 0, 2).map(function (place) { return D.salt(secret, order[place]); });
+    equal(D.verify({
+      seals: seals, seats: [0, 1], button: 0, bytes: bytes, board: [], boardSalts: [], shown: {}, shownSalts: {},
+      mine: { seat: 0, cards: [0, 0], salts: salts }
+    }), 'a card was dealt twice');
+  });
+
+  /* asked for: whoever folded, or won because everyone else folded, may show their cards afterwards */
+  test('after a hand a player can open the two cards they folded or won with', function () {
+    var w = friends({});
+    w.join(1);
+    w.join(2);
+    w.send(w.host, { t: 'start' });
+    var first = w.actor();
+    w.act(first, { type: 'fold' });
+    w.send(first, { t: 'show', hand: 1 });
+    equal(w.hand().showed, [], 'not while the hand runs');
+    var second = w.actor();
+    w.act(second, { type: 'fold' });
+    var winner = w.players.filter(function (p) { return p !== first && p !== second; })[0];
+    function shown() { return w.players.map(function (p) { return p.client.table.hand.shown; }); }
+    function cards(players) {
+      var out = {};
+      players.forEach(function (p) { out[p.n] = last(p.got, 'cards').cards; });
+      return [out, out, out];
+    }
+    equal(shown(), [{}, {}, {}]);
+    w.send(first, { t: 'show', hand: 1 });
+    equal(shown(), cards([first]), 'folded cards, to everyone');
+    w.send(winner, { t: 'show', hand: 2 });
+    equal(shown(), cards([first]), 'another hand\'s number');
+    w.send(winner, { t: 'show', hand: 1 });
+    w.send(winner, { t: 'show', hand: 1 });
+    equal(shown(), cards([first, winner]), 'cards that won without a showdown');
+    function checks(p) { return p.events.filter(function (e) { return e.t === 'check'; }).map(function (e) { return e.text; }); }
+    var matches = 'Deck check: matches';
+    w.players.forEach(function (p) { equal(checks(p), [matches, matches, matches], 'each opening is checked, seat ' + p.n); });
+    /* cards a dealer makes up for someone do not open a seal */
+    var forged = JSON.parse(JSON.stringify(last(w.host.got, 'table')));
+    forged.hand.shown[second.n] = forged.hand.shown[winner.n];
+    forged.hand.shownSalts[second.n] = forged.hand.shownSalts[winner.n];
+    w.host.client.receive(forged);
+    equal(checks(w.host).pop(), 'Deck check: does not match');
   });
 
   test('an app reopened during the shuffle accepts the bytes of a player who has since dropped', function () {
@@ -680,7 +758,7 @@
     w.drop(two);
     var back = w.join(0);
     w.playOut();
-    equal([Object.keys(last(back.got, 'reveal').bytes), last(back.events, 'check').text], [['0', '1'], 'Deck check: matches']);
+    equal([Object.keys(last(back.got, 'table').hand.bytes), last(back.events, 'check').text], [['0', '1'], 'Deck check: matches']);
   });
 
   /* hints at a friends' table are the host's toggle, chosen when the room is made */
@@ -837,14 +915,19 @@
     equal(w.state.seats.length, 6);
   });
 
-  test('blinds that put both players all-in still deal the cards before the reveal', function () {
+  test('blinds that put both players all-in still deal the cards before the deck check', function () {
     var w = friends({});
     var two = w.join(1);
     w.state.seats[0].stack = 5;
     w.state.seats[1].stack = 5;
     w.send(w.host, { t: 'start' });
     w.playOut();
-    [w.host, two].forEach(function (p) { equal(last(p.events, 'check').text, 'Deck check: matches'); });
+    [w.host, two].forEach(function (p) {
+      equal(last(p.events, 'check').text, 'Deck check: matches');
+      /* a player's own cards have to be in hand when the check runs */
+      var mine = p.got.indexOf(last(p.got, 'cards'));
+      ok(mine >= 0 && mine < p.got.map(function (m) { return m.t === 'table' && !!m.hand && m.hand.phase === 'over'; }).indexOf(true), 'cards came after the hand ended');
+    });
   });
 
   test('a room waits 30 minutes after the last player leaves, then keeps nothing', function () {

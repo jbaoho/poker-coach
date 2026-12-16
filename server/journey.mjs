@@ -29,6 +29,7 @@ let worker = null;
 let serverLog = '';
 
 async function startServer() {
+  if (await fetch(`http://127.0.0.1:${port}/`).catch(() => null)) throw new Error(`port ${port} is in use: another server is running`);
   const [program, ...args] = process.env.WRANGLER ? [process.env.WRANGLER] : ['npx', '--yes', 'wrangler@4.173.1'];
   worker = spawn(program, [...args, 'dev', '--ip', '127.0.0.1', '--port', String(port), '--persist-to', stored,
     '--var', `CLOSE_AFTER_MS:${CLOSE_AFTER_MS}`], { cwd: here, detached: true, env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });
@@ -42,6 +43,14 @@ async function stopServer() {
   process.kill(-worker.pid, 'SIGTERM');
   await gone;
   worker = null;
+}
+
+/* wrangler runs in its own process group, which outlives this script unless stopped with it */
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+  process.once(signal, () => {
+    if (worker) process.kill(-worker.pid, 'SIGTERM');
+    process.exit(1);
+  });
 }
 
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -122,6 +131,8 @@ step('ten players play 20 hands; each sees only their own cards and the deck che
       p.play = hand % 4 === 0 ? jam : call;
       if (p.table.seats[p.table.you.seat].stack === 0) p.room.send({ t: 'rebuy' });
     });
+    /* one folds in the last hand, so there is a sealed hand to show afterwards */
+    if (hand === 20) players[1].play = () => ({ type: 'fold' });
     await pause(50);
     first.room.send({ t: 'start' });
     await until(() => players.every((p) => over(p, hand) && checks(p).some((c) => c.hand === hand)), 'hand ' + hand);
@@ -140,17 +151,22 @@ step('ten players play 20 hands; each sees only their own cards and the deck che
       const text = JSON.stringify(m);
       for (const q of players) if (q !== p && text.includes(q.id)) throw new Error('a player was told another\'s browser id');
       if (m.t === 'table' && m.hand) {
-        if (/"(hole|deck|secret|bytes)"/.test(text)) throw new Error('a table message holds hidden data');
+        if (/"(hole|deck|secret)"/.test(text)) throw new Error('a table message holds hidden data');
         if (m.hand.phase !== 'over' && m.hand.shown && Object.keys(m.hand.shown).length) throw new Error('cards shown early');
       }
     }
   }
-  const reveal = first.got.filter((m) => m.t === 'reveal').pop();
-  const changed = { ...reveal, secret: (reveal.secret[0] === '0' ? '1' : '0') + reveal.secret.slice(1) };
-  first.room.client.receive(changed);
-  same(checks(first).pop().text, 'Deck check: does not match', 'a reveal with one character changed');
+  const seen = first.room.client.hands[20];
+  const changed = { ...seen, mine: { ...seen.mine, cards: [(seen.mine.cards[0] + 1) % 52, seen.mine.cards[1]] } };
+  same([PC.deal.verify(seen), PC.deal.verify(changed)], ['', 'the cards are not the ones that were sealed'], 'the last deal, then with one card changed');
+  const folder = players[1];
+  same(folder.table.you.seat in first.table.hand.shown, false, 'the folded hand before it is shown');
+  folder.room.send({ t: 'show', hand: 20 });
+  await until(() => players.every((p) => folder.table.you.seat in p.table.hand.shown && checks(p).length === 21), 'the shown cards');
+  same(players.map((p) => checks(p)[20].ok), players.map(() => true), 'deck checks of the shown cards');
+  same(first.table.hand.shown[folder.table.you.seat], cardsFor(folder, 20)[0], 'the cards shown');
   players.forEach((p) => p.room.close());
-  return `20 hands, ${dealtTo.reduce((a, b) => a + b, 0)} dealt hands, ${players.reduce((a, p) => a + checks(p).filter((c) => c.ok).length, 0)} matching deck checks; eleventh player refused; changed reveal did not match`;
+  return `20 hands, ${dealtTo.reduce((a, b) => a + b, 0)} dealt hands, ${players.reduce((a, p) => a + checks(p).filter((c) => c.ok).length, 0)} matching deck checks; eleventh player refused; changed card did not match; a hand shown afterwards reached everyone`;
 });
 
 step('the host\'s hints, clock and bot choices reach whoever joins', async () => {
