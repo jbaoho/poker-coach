@@ -477,6 +477,34 @@
     equal([run.picks, run.table.street], [[0, 1], 3]);
   });
 
+  /* All-in odds at the table. The two figures are the ones the approved plan names, counted over every board. */
+  test('all-in before the flop, aces against kings show 81.7% and 17.8%', function () {
+    var job = PC.equity.allIn([h('As Ah'), h('Ks Kd')], []);
+    job.step();
+    equal(job.result.win.map(function (w) { return (w * 100).toFixed(1); }), ['81.7', '17.8']);
+    equal([job.result.boards, job.result.exact], [1712304, true]);
+  });
+  test('all-in odds count every board after the flop and sample 20,000 for three before it', function () {
+    var river = PC.equity.allIn([h('As Ah'), h('Ks Kd')], h('2c 7d 9s Jc'));
+    river.step();
+    /* 44 unseen cards, and only Kh or Kc saves the kings */
+    equal([river.result.boards, (river.result.win[1] * 44).toFixed(3)], [44, '2.000']);
+    var three = PC.equity.allIn([h('As Ah'), h('Ks Kd'), h('7h 8h')], []);
+    three.step();
+    equal([three.result.boards, three.result.exact], [20000, false]);
+  });
+  test('the odds are shown only when betting closed all-in with cards to come', function () {
+    var t = new T([{ name: 'A', stack: 1000 }, { name: 'B', stack: 1000 }], { smallBlind: 5, bigBlind: 10, unit: 5 });
+    t.startHand();
+    t.act({ type: 'raise', to: 1000 });
+    t.act({ type: 'call' });
+    equal(PC.equity.allInBoard(t), []);
+    t.players.forEach(function (p) { p.stack = 1000; });
+    t.startHand();
+    while (!t.over) t.act({ type: t.legal().canCheck ? 'check' : 'call' });
+    equal(PC.equity.allInBoard(t), null);
+  });
+
   /* Friends' rooms: a shuffle every player can check, a dealer that sends each player only their own cards,
      room codes for up to ten seats, and saved characters. */
   var D = PC.deal, R = PC.room;

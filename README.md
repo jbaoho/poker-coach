@@ -7,9 +7,11 @@ Play money only. Settings and progress are saved in the browser.
 
 ## Friends' rooms
 
-The dealer and connection for playing with friends are in `js/room.js`; the screens for them are not built yet.
-Only a room uses the network: it connects to a small server in `server/`, a Cloudflare Worker with one
-Durable Object per room, which deploys from `main`.
+**Play with friends** on Home: design a chibi character, then host a room or join one by its six-character
+code or `#room=` link, with 2 to 10 seats. The host chooses the seats, turn clock, whether the coach gives
+hints and whether bots fill empty seats. Only a room uses the network: it connects to a small server in
+`server/`, a Cloudflare Worker with one Durable Object per room, which deploys from `main`. The screens are
+in `js/friends.js`, the dealer and connection in `js/room.js`.
 
 Every hand, solo or with friends, is shuffled by `js/deal.js` from `crypto.getRandomValues`. In a room the
 server seals each of the 52 cards on its own with SHA-256 and sends every player the seals before they add
