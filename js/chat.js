@@ -12,12 +12,12 @@
   var SPEAK_FOR = 5000;   /* a message shows as a speech bubble this long */
   var RESEND_AFTER = 3000; /* typing is announced again at most this often while the text changes */
   var IDLE_AFTER = 5000;  /* no keystroke for this long ends typing */
-  var KEEP = 50;
+  var KEEP = PC.room.CHAT_KEEP;
   var WIDE = 861;
 
   var room = null;        /* {send(message), me() -> {seat, name}} while a room is joined */
   var log = [], typing = {}, saying = {}, unread = 0, open = false, history = true, tellsOn = false;
-  var sentAt = 0, idle = null, expiry = null, box = null;
+  var lastSaid = '', sentAt = 0, idle = null, expiry = null, box = null;
 
   /* ---------- state from the dealer ---------- */
 
@@ -64,6 +64,8 @@
       typing = {};
       history = true;
     } else if (m.t === 'error' && (m.code === 'slow-down' || m.code === 'no-chat')) {
+      /* a refused message comes back to the box, as long as nothing new was typed meanwhile */
+      if (m.code === 'slow-down' && box && lastSaid && !input().value) input().value = lastSaid;
       notice(m.message);
       return true;
     }
@@ -92,7 +94,7 @@
         Object.keys(typing).forEach(function (k) { if (typing[k].until <= t) delete typing[k]; });
         Object.keys(saying).forEach(function (k) { if (saying[k].until <= t) delete saying[k]; });
         schedule();
-        if (room && kit.screen() === 'room') kit.render();
+        if (room) room.redraw();
       }, Math.max(0, next - now) + 20);
     }
   }
@@ -137,6 +139,7 @@
     var v = window.visualViewport;
     var gap = v ? Math.max(0, window.innerHeight - v.height - v.offsetTop) : 0;
     box.style.setProperty('--kb', Math.round(gap) + 'px');
+    box.style.setProperty('--vh', Math.round(v ? v.height : window.innerHeight) + 'px');
   }
 
   function line(e) {
@@ -144,12 +147,13 @@
   }
   function draw() {
     var ul = box.querySelector('.lines');
-    var stuck = ul.scrollHeight - ul.scrollTop - ul.clientHeight < 40;
-    var html = log.map(line).join('');
-    if (ul.getAttribute('data-html') !== html) {
-      ul.innerHTML = html;
-      ul.setAttribute('data-html', html);
-      if (stuck || !ul.scrollTop) ul.scrollTop = ul.scrollHeight;
+    /* by message ids: an avatar's markup differs on every call, so the HTML never matches the last draw */
+    var key = log.map(function (e) { return e.id; }).join(',');
+    if (ul.getAttribute('data-ids') !== key) {
+      var stuck = ul.scrollHeight - ul.scrollTop - ul.clientHeight < 40 || !ul.getAttribute('data-ids');
+      ul.innerHTML = log.map(line).join('');
+      ul.setAttribute('data-ids', key);
+      if (stuck) ul.scrollTop = ul.scrollHeight;
     }
     var who = typingNames();
     var text = who.length ? who.join(', ') + (who.length > 1 ? ' are' : ' is') + ' typing…' : '';
@@ -184,7 +188,7 @@
       if (visible()) unread = 0;
       draw();
       var actions = app.querySelector('.actions');
-      box.style.setProperty('--above', m === 'sheet' && actions && window.innerWidth < WIDE ? actions.offsetHeight + 'px' : '0px');
+      box.style.setProperty('--above', m === 'sheet' && actions ? actions.offsetHeight + 'px' : '0px');
       lift();
     } else {
       if (!box.hidden && document.activeElement === input()) input().blur();
@@ -195,8 +199,6 @@
     var body = document.body.classList;
     body.toggle('chatlobby', m === 'lobby');
     body.toggle('chatcolumn', m === 'column');
-    var on = !!room && kit.screen() === 'room';
-    body.toggle('chatsheet', on && mode() === 'sheet');
     /* the Chat button's count lives in the room bar, which friends.js draws from unread() */
     var button = app.querySelector('[data-do="chat"]');
     if (button) button.setAttribute('aria-expanded', open ? 'true' : 'false');
@@ -237,7 +239,9 @@
     if (!room) return;
     var text = input().value.trim();
     if (!text) return;
-    room.send({ t: 'say', text: text });
+    /* the words stay unless the connection took them */
+    if (!room.send({ t: 'say', text: text })) return notice('Not connected. Your message was not sent.');
+    lastSaid = text;
     input().value = '';
     stopTyping(true);
     input().focus();
@@ -246,7 +250,5 @@
   PC.chat = {
     begin: begin, end: end, receive: receive, bubbleOf: bubbleOf, sync: sync, toggle: toggle,
     unread: function () { return unread; }, isOpen: function () { return open; },
-    /* what the page and the tests may read */
-    lines: function () { return log.slice(); }
   };
 })(window.PC = window.PC || {});

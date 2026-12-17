@@ -30,7 +30,7 @@ function setMeta(state) {
   return caches.open(META).then(function (c) { return c.put('state', new Response(JSON.stringify(state))); });
 }
 
-/* All 20 from the network, never from the browser's own cache. Rejects when any is unreachable; resolves
+/* All 21 from the network, never from the browser's own cache. Rejects when any is unreachable; resolves
    {bad: true} when any answer is not a 200. */
 function download() {
   return Promise.all(FILES.map(function (file) {
@@ -48,7 +48,7 @@ function same(a, b) {
   return true;
 }
 
-/* Saves a copy whole under its own name; it only counts once all 20 are in. */
+/* Saves a copy whole under its own name; it only counts once all 21 are in. */
 function save(got) {
   var name = PREFIX + Date.now();
   return caches.open(name).then(function (c) {

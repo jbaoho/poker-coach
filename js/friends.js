@@ -136,7 +136,8 @@
     room.link = link;
     /* chat is wired here so a message from before the table appears is still kept */
     PC.chat.begin({
-      send: function (m) { if (at === room) link.send(m); },
+      send: function (m) { return at === room && link.send(m); },
+      redraw: function () { if (at === room) show(); },
       me: function () { return { seat: room.table ? room.table.you.seat : -1, name: myName() || 'Player' }; }
     });
     joinError = '';

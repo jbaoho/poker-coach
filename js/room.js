@@ -126,7 +126,9 @@
      data, so a server can store it between messages.
      io: {send(id, message), bind(conn, id), reply(conn, message), now(), random(), closeAfter,
           vapid (the public key a page subscribes to), pushHosts (extra host:port stand-ins a subscription may name),
-          alert(id, {sub, body, hand, ttl}) (send one web push; the dealer calls it at most once per person per turn)} */
+          alert(id, {sub, body, hand, ttl}) (send one web push; the dealer calls it at most once per person per turn),
+          chat (the object the last dealer kept the messages in, saved under its own key; made when absent),
+          memory (an object that outlives one dealer, for the throttle on typing signals)} */
   function Dealer(state, io) {
     this.state = state || null;
     this.io = io;
@@ -929,7 +931,12 @@
     /* the room server alerts only someone who is not looking, so it is told every time that changes */
     function look() { if (socket && socket.readyState === 1) room.send({ t: 'looking', looking: !document.hidden }); }
     room.wake = wake;
-    room.send = function (m) { if (socket.readyState === 1) socket.send(JSON.stringify(m)); };
+    /* true when the socket took the message; a page that is reconnecting drops it */
+    room.send = function (m) {
+      if (socket.readyState !== 1) return false;
+      socket.send(JSON.stringify(m));
+      return true;
+    };
     room.close = finish;
     open();
     return room;
@@ -939,6 +946,6 @@
     /* the Worker named in server/wrangler.toml, under the hosting account's workers.dev name */
     SERVER: 'wss://poker-coach-rooms.poker-coach-2.workers.dev',
     ALPHABET: ALPHABET, CLOCKS: CLOCKS, newCode: newCode, isCode: isCode, link: link, codeFromHash: codeFromHash,
-    ELSEWHERE: ELSEWHERE, pushUrl: pushUrl, cleanSub: cleanSub, cleanText: cleanText, CHAT_KEEP: CHAT_KEEP, cleanSettings: cleanSettings, Dealer: Dealer, Client: Client, browserId: browserId, connect: connect
+    ELSEWHERE: ELSEWHERE, pushUrl: pushUrl, cleanSub: cleanSub, CHAT_KEEP: CHAT_KEEP, cleanSettings: cleanSettings, Dealer: Dealer, Client: Client, browserId: browserId, connect: connect
   };
 })(window.PC = window.PC || {});

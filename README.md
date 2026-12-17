@@ -28,7 +28,7 @@ for offline". The worker answers only same-origin GETs for those files, and only
 `server/`, the icons, the launch pictures, other sites and the room WebSocket always go to the network.
 
 When the app opens, and when it comes back after 10 minutes or more hidden, it fetches the 21 files again
-past the browser's cache. If any bytes differ and all 20 arrive with status 200, they are saved whole as the
+past the browser's cache. If any bytes differ and all 21 arrive with status 200, they are saved whole as the
 next copy; a failed or partial download keeps the current copy. The next copy is used only at a page load, so
 files never come from two copies, and Home shows a Reload bar once it is ready. Host a room, Join and `#room=`
 links check first: a newer copy reloads the app onto the same screen with the code kept before any
