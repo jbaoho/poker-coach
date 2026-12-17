@@ -7,7 +7,6 @@
   var session = null, screen = 'home', timer = null, rand = Math.random;
   var L = PC.lesson, progress = S.loadLessons(), run = null;
   var view = null; /* what the felt draws: the play session or a lesson run */
-  var lessonRuns = 0; /* tells one playing of a lesson from the next */
   var screens = {}; /* screens added by other files: name to a function returning its HTML */
   var betting = null; /* what the bet slider and its size buttons change: {state, currentBet} */
 
@@ -63,7 +62,7 @@
     });
   }
 
-  /* key names a card's place on the felt, so that only a card not there last redraw is dealt in. */
+  /* key names a card's place on the felt, so that dealCards() knows what that place showed before. */
   function cardHtml(c, cls, key) {
     cls = cls ? ' ' + cls : '';
     var at = key ? ' data-key="' + key + ':' + c + '"' : '';
@@ -215,9 +214,6 @@
     return !t.over && last && last.type === 'check' ? 'check' : ' ';
   }
 
-  /* Keys carry the hand, so the same card in the next hand is dealt again. */
-  function cardKey(slot) { return (view.lesson ? view.lesson.id + ':' + lessonRuns : (view.room ? 'room:' : 'play:') + view.deals) + ':' + slot; }
-
   function seatHtml(i) {
     var t = view.table, p = t.players[i];
     var badge = i === t.button ? '<span class="pos d" title="dealer button">D</span>' :
@@ -225,7 +221,7 @@
       i === t.sbSeat ? '<span class="pos" title="small blind">SB</span>' : '';
     var shown = i === 0 || revealed(i);
     var cards = p.hole.map(function (c, k) {
-      return cardHtml(shown ? c : null, i === 0 ? 'big' : shown ? 'mini' : '', cardKey('seat' + i + '.' + k));
+      return cardHtml(shown ? c : null, i === 0 ? 'big' : shown ? 'mini' : '', 'seat' + i + '.' + k);
     }).join('');
     var cls = 'seat' + (i === 0 ? ' hero' : '') + (p.folded ? ' folded' : '') + (!t.over && t.toAct === i ? ' turn' : '');
     var tag = '';
@@ -265,7 +261,7 @@
     var seats = '';
     for (var i = 1; i <= n; i++) seats += seatHtml(i);
     var board = '';
-    for (var k = 0; k < 5; k++) board += cardHtml(t.board[k], '', cardKey('board' + k));
+    for (var k = 0; k < 5; k++) board += cardHtml(t.board[k], '', 'board' + k);
     var pot = t.pot();
     var middle = '<div class="middle"><div class="board">' + board + '</div>' +
       '<div class="pot"><small>Pot</small> ' + money(pot) + '</div>' + chipsHtml(S.breakdown(pot, settings.chips)) +
@@ -527,7 +523,6 @@
     clearTimeout(timer);
     screen = 'lesson';
     run = !again && picks.length < L.decisions(l).length ? L.resume(l, picks) : new L.Run(l);
-    lessonRuns++;
     playToTop();
     lessonStep();
     window.scrollTo(0, 0);
@@ -538,7 +533,8 @@
     clearTimeout(timer);
     render();
     if (screen !== 'lesson' || run.done() || typeof run.step() !== 'string') return;
-    timer = setTimeout(function () { run.next(); lessonStep(); }, 500);
+    /* a scripted move waits for the deal, so that a fold never hides a card still in the air */
+    timer = setTimeout(function () { run.next(); lessonStep(); }, Math.max(500, landsAt - performance.now()));
   }
 
   function lessonCoachHtml() {
@@ -633,29 +629,71 @@
       points.push([50 + 50 * Math.cos(a), 50 + 50 * Math.sin(a)]);
       if (d) lengths.push(lengths[d - 1] + Math.hypot((points[d][0] - points[d - 1][0]) * w, (points[d][1] - points[d - 1][1]) * h));
     }
+    /* Each seat is centred on its point by placing its corner: a transform would give the plate a layer of
+       its own, and a card flying to it would pass under the plates drawn after it. */
     [].forEach.call(seats, function (seat, k) {
       var want = lengths[sweep] * (k + 0.5) / seats.length, j = 0;
       while (j < sweep && lengths[j] < want) j++;
-      seat.style.left = points[j][0] + '%';
-      seat.style.top = points[j][1] + '%';
+      seat.style.left = 'calc(' + points[j][0] + '% - ' + seat.offsetWidth / 2 + 'px)';
+      seat.style.top = 'calc(' + points[j][1] + '% - ' + seat.offsetHeight / 2 + 'px)';
     });
   }
 
-  /* render() rebuilds the felt on every step, so a card's deal animation is timed from when it first showed:
-     a redraw part way through picks it up where it was, and a card already shown does not move. */
-  var DEAL = 220, STAGGER = 40, dealtAt = {};
+  /* A new hand's hole cards fly from the dealer button, one to each seat starting on its left, then a second
+     each, and the last lands within LAST ms at any table size, before a bot's first move. Cards turned up
+     later, and the board, drop where they are.
+     render() rebuilds the felt on every step, so each place on it remembers what it showed and when that
+     animation began: a redraw part way through picks it up where it was. The memory is kept on the hand's own
+     object, so that coming back to a table mid-hand moves nothing. */
+  var DEAL = 220, STAGGER = 40, GAP = 60, LAST = 600, landsAt = 0;
   function dealCards() {
-    var now = performance.now(), seen = {}, fresh = 0;
-    app.querySelectorAll('[data-key]').forEach(function (el) {
-      var key = el.getAttribute('data-key');
-      seen[key] = key in dealtAt ? dealtAt[key] : now + STAGGER * fresh++;
-      var wait = seen[key] - now;
-      if (wait > -DEAL) {
-        el.classList.add('deal');
-        el.style.animationDelay = wait + 'ms';
+    var cards = [].slice.call(app.querySelectorAll('[data-key]'));
+    if (!cards.length) return;
+    var t = view.table, n = t.players.length, now = performance.now(), fresh = 0, flying = [];
+    var hand = view.lesson ? view : view.room ? view.record : view.hand;
+    var first = !hand.felt, felt = hand.felt = hand.felt || {};
+    /* someone who first sees a hand once it is under way finds the cards in place */
+    var late = first && (t.log.length > 0 || (view.lesson && view.i > 0));
+    var places = cards.map(function (el) {
+      var key = el.getAttribute('data-key').split(':'), slot = key[0], face = key[1];
+      var hole = /^seat(\d+)\.(\d)$/.exec(slot);
+      /* a room turns its seats to put yours first, and someone sitting down shifts the rest along */
+      var seat = hole ? t.players[hole[1]].seat : -1, id = seat >= 0 ? 'room' + seat + '.' + hole[2] : slot;
+      var was = felt[id];
+      if (!was) {
+        was = felt[id] = { face: face, at: late ? -Infinity : now, flies: first && !late && !!hole };
+        if (was.flies) flying.push({ place: was, turn: (Number(hole[1]) - t.button - 1 + n) % n, round: Number(hole[2]) });
+        else if (!late) was.at += STAGGER * fresh++;
+      } else if (was.face !== face) {
+        was.face = face;
+        /* Your own faces can reach a room after their backs, and a card still in the air keeps its flight. */
+        if (!(hole && hole[1] === '0') && !(was.flies && now < was.at + DEAL)) { was.at = now + STAGGER * fresh++; was.flies = false; }
       }
+      return was;
     });
-    dealtAt = seen;
+    if (flying.length) {
+      var gap = Math.min(GAP, (LAST - DEAL) / (flying.length - 1));
+      flying.sort(function (a, b) { return a.round - b.round || a.turn - b.turn; });
+      flying.forEach(function (f, i) { f.place.at = now + gap * i; });
+      landsAt = now + gap * (flying.length - 1) + DEAL;
+    }
+    var button = app.querySelector('.felt .pos.d');
+    cards.forEach(function (el, i) {
+      var place = places[i], wait = place.at - now;
+      if (wait <= -DEAL) return;
+      if (place.flies) flyFrom(el, button);
+      el.classList.add('deal');
+      el.style.animationDelay = Math.round(wait) + 'ms';
+    });
+  }
+  /* Sets where the deal animation starts: from the dealer button to wherever the card now rests. */
+  function flyFrom(el, button) {
+    var from = button.getBoundingClientRect(), to = el.getBoundingClientRect();
+    var dx = from.left + from.width / 2 - to.left - to.width / 2;
+    el.style.setProperty('--dx', Math.round(dx) + 'px');
+    el.style.setProperty('--dy', Math.round(from.top + from.height / 2 - to.top - to.height / 2) + 'px');
+    el.style.setProperty('--turn', (dx < 0 ? -14 : 14) + 'deg');
+    el.classList.add('fly');
   }
 
   var lastCoach = '';

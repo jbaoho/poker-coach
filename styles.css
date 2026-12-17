@@ -65,6 +65,10 @@ button:disabled { opacity: .4; cursor: default; }
 .card.charged, .hero.turn .card { box-shadow: 0 0 0 1.5px var(--red), 0 0 16px -2px var(--red), 0 0 36px -10px var(--red-light); }
 .card.deal { animation: deal 220ms var(--ease-out) both; }
 @keyframes deal { from { opacity: 0; transform: translateY(-10px) rotate(-6deg) scale(.96); } }
+/* A new hand's hole cards, from the dealer button. Solid early, so the eye can follow them; over every seat
+   plate they pass. The reduced-motion rule below comes later and swaps this for a fade. */
+.card.fly { z-index: 4; animation-name: fly; }
+@keyframes fly { from { opacity: 0; transform: translate(var(--dx), var(--dy)) rotate(var(--turn)) scale(.8); } 20% { opacity: 1; } }
 @keyframes fade { from { opacity: 0; } }
 
 /* ---------- chips ---------- */
@@ -158,7 +162,7 @@ body:has(.home) { background: radial-gradient(ellipse 90% 420px at 80% -40px, rg
 .tablecol { display: flex; flex-direction: column; flex: none; min-width: 0; }
 .bar { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex: none; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--ink2); }
 .bar .mute { font-size: 13px; }
-.felt { position: relative; max-width: 560px; margin: 10px auto 0; width: calc(100% - 20px); padding: 12px 8px 14px; border: 7px solid var(--rail); border-radius: 30px; background: radial-gradient(ellipse at 50% 38%, var(--felt-hi) 0%, var(--felt) 48%, var(--felt-lo) 100%); box-shadow: 0 0 0 1px var(--brass-dim), inset 0 0 0 1px var(--brass-dim), inset 0 6px 24px rgba(0,0,0,.35); }
+.felt { position: relative; isolation: isolate; max-width: 560px; margin: 10px auto 0; width: calc(100% - 20px); padding: 12px 8px 14px; border: 7px solid var(--rail); border-radius: 30px; background: radial-gradient(ellipse at 50% 38%, var(--felt-hi) 0%, var(--felt) 48%, var(--felt-lo) 100%); box-shadow: 0 0 0 1px var(--brass-dim), inset 0 0 0 1px var(--brass-dim), inset 0 6px 24px rgba(0,0,0,.35); }
 .felt::before { content: ""; position: absolute; inset: 14px; border: 1px solid rgba(214,178,110,.22); border-radius: inherit; pointer-events: none; }
 .opps { display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); gap: 12px 5px; padding-top: 8px; }
 .middle { text-align: center; margin: 18px 0 14px; }
@@ -304,7 +308,7 @@ body:has(.home) { background: radial-gradient(ellipse 90% 420px at 80% -40px, rg
   .tablewrap { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; height: 100%; padding: 56px 96px 80px; }
   .felt { width: 100%; max-width: none; height: 100%; max-height: 420px; margin: 0; padding: 0; border-width: 9px; border-radius: 50%; }
   .opps { display: block; padding: 0; }
-  .opps .seat { position: absolute; transform: translate(-50%, -50%); display: grid; grid-template-columns: 32px minmax(0, 1fr); column-gap: 7px; align-items: center; align-content: start; width: 132px; max-width: none; padding: 6px 8px 6px 6px; text-align: left; }
+  .opps .seat { position: absolute; display: grid; grid-template-columns: 32px minmax(0, 1fr); column-gap: 7px; align-items: center; align-content: start; width: 132px; max-width: none; padding: 6px 8px 6px 6px; text-align: left; }
   .opps .seat .ava { width: 32px; height: 32px; }
   .opps .seat .name { margin: 0; }
   .opps .seat .foot { grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-top: 3px; }
