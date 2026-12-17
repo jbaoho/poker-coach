@@ -214,6 +214,21 @@
     return !t.over && last && last.type === 'check' ? 'check' : ' ';
   }
 
+  /* A bubble pops in only the first time it is drawn: redraws replace the whole table, so what the last draw
+     showed is kept, as dealCards does for cards. The dots keep their place in the blink with a negative delay. */
+  var bubblesSeen = {}, bubblesNow = {};
+  function bubbleHtml(p) {
+    var b = view.room && p.bubble;
+    if (!b) return '';
+    var pop = bubblesSeen[b.key] ? '' : ' pop';
+    bubblesNow[b.key] = true;
+    if (b.kind === 'speech') return '<span class="speech' + pop + '" aria-hidden="true">' + esc(b.text) + '</span>';
+    var dots = [0, 1, 2].map(function (k) {
+      return '<i style="animation-delay:' + (-(((b.age - k * 200) % 1200) + 1200) % 1200) + 'ms"></i>';
+    }).join('');
+    return '<span class="think' + pop + '" role="img" aria-label="' + esc(p.name) + ' is typing">' + dots + '</span>';
+  }
+
   function seatHtml(i) {
     var t = view.table, p = t.players[i];
     var badge = i === t.button ? '<span class="pos d" title="dealer button">D</span>' :
@@ -240,7 +255,7 @@
     var face = view.lesson ? '' : chibi(i === 0 ? (p.character || me()) : p.character || PC.chibi.BOTS[B.NAMES.indexOf(p.name)], p.name);
     var stack = '<span class="stk">' + money(p.stack) + '</span>';
     var bet = p.bet && !t.over ? chipsHtml(S.breakdown(p.bet, settings.chips)) : '';
-    var open = '<div class="' + cls + '" data-seat="' + i + '">' + badge;
+    var open = '<div class="' + cls + '" data-seat="' + i + '">' + badge + bubbleHtml(p);
     if (i === 0) {
       return open + '<div class="cards">' + cards + '</div><div class="line">' + (face ? '<span class="ava chibi">' + face + '</span>' : '') + '<span class="name">' + esc(p.name) + '</span>' + stack + '</div>' +
         st + bet + chipsHtml(S.rack(p.stack, settings.chips)) + '</div>';
@@ -700,13 +715,20 @@
   }
 
   var lastCoach = '';
+  /* the chat box lives beside #app, so it follows the screen after each draw */
   function render() {
+    paint();
+    if (PC.chat) PC.chat.sync();
+  }
+  function paint() {
     var keep = {};
     ['.play', '.scroll', '.coach'].forEach(function (sel) { var el = app.querySelector(sel); if (el) keep[sel] = el.scrollTop; });
     view = screen === 'lesson' ? run : session;
     betting = null;
     stopTrick();
+    bubblesNow = {};
     app.innerHTML = screens[screen] ? screens[screen]() : screen === 'play' ? playHtml() : screen === 'lesson' ? lessonHtml() : screen === 'settings' ? settingsHtml() : screen === 'lessons' ? lessonsHtml() : homeHtml();
+    bubblesSeen = bubblesNow;
     layoutSeats();
     dealCards();
     if (screen === 'home') playTrick();

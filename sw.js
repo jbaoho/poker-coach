@@ -1,4 +1,4 @@
-/* Keeps a whole copy of the 20 files index.html loads, so solo play and lessons work offline, and swaps
+/* Keeps a whole copy of the 21 files index.html loads, so solo play and lessons work offline, and swaps
    in a newer copy only at a page load. Everything else (tests.html and its scripts, server/, icons,
    launch pictures, other sites, the room WebSocket) is never answered from here.
    To retire this worker, see "Turning the offline copy off" in README.md. */
@@ -7,7 +7,7 @@
 /* Keep in step with what index.html loads; `node server/offline.mjs` fails when they differ. */
 var FILES = ['index.html', 'styles.css', 'fonts/big-shoulders-display.woff2'].concat([
   'cards', 'evaluator', 'equity', 'settings', 'engine', 'bots', 'deal', 'chibi', 'room', 'alerts', 'coach',
-  'lessons', 'lessons-advanced', 'ui', 'friends', 'playground', 'intro'
+  'lessons', 'lessons-advanced', 'ui', 'chat', 'friends', 'playground', 'intro'
 ].map(function (name) { return 'js/' + name + '.js'; }));
 
 var PREFIX = 'pc-copy-';

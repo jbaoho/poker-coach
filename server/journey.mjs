@@ -454,6 +454,55 @@ step('with no clock, a dropped player is not folded and returns to the same seat
   return 'nothing played for 8 s after the drop; same seat and cards on return';
 });
 
+const said = (p) => p.got.filter((m) => m.t === 'chat').flatMap((m) => m.list.map((e) => e.text));
+const heard = (p, t) => p.got.filter((m) => m.t === t);
+
+step('chat: when one player types, the other gets typing with the right seat, and the table is not touched', async () => {
+  const first = await host({});
+  const guest = await friend(first);
+  const tables = first.got.filter((m) => m.t === 'table').length;
+  guest.room.send({ t: 'typing', on: true });
+  await until(() => heard(first, 'typing').length, 'the typing signal');
+  same(heard(first, 'typing').map(({ seat, on }) => [seat, on]), [[guest.table.you.seat, true]], 'what the host heard');
+  await pause(300);
+  same([heard(guest, 'typing').length, first.got.filter((m) => m.t === 'table').length], [0, tables], 'the sender is not told and no table is sent');
+  return 'the host heard typing for seat 1; the guest heard nothing; no table message followed';
+});
+
+step('chat: a say reaches both players, and a sixth in ten seconds is refused', async () => {
+  const first = await host({});
+  const guest = await friend(first);
+  guest.room.send({ t: 'say', text: '  hello <b>table</b>  ' });
+  await until(() => said(first).length && said(guest).length, 'the message in both');
+  same([said(first), said(guest)], [['hello <b>table</b>'], ['hello <b>table</b>']], 'text in both');
+  for (let n = 2; n <= 6; n++) guest.room.send({ t: 'say', text: 'm' + n });
+  await until(() => errors(guest).length, 'the refusal');
+  same([said(first).length, errors(guest)], [5, ['slow-down']], 'five delivered, the sixth refused');
+  return 'both players got the cleaned text; the sixth message answered slow-down';
+});
+
+step('chat: a player who drops and reconnects gets what they missed, and a late friend starts fresh', async () => {
+  const first = await host({});
+  const guest = await friend(first);
+  first.room.send({ t: 'say', text: 'one' });
+  await until(() => said(guest).includes('one'), 'the first message');
+  guest.room.close();
+  first.room.send({ t: 'say', text: 'two' });
+  await pause(300);
+  guest.got = [];
+  guest.table = null;
+  guest.open();
+  await until(() => said(guest).length === 2, 'the history');
+  same(said(guest), ['one', 'two'], 'what the returning guest read');
+  const late = await friend(first);
+  await until(() => heard(late, 'chat').length, 'the late friend\'s chat');
+  same(said(late), [], 'what the late friend read');
+  first.room.send({ t: 'say', text: 'three' });
+  await until(() => said(late).length, 'the next message');
+  same(said(late), ['three'], 'the late friend reads only what follows');
+  return 'the returning guest read one and two; the late friend read only three';
+});
+
 let failed = 0;
 try {
   await new Promise((done) => pushService.listen(pushPort, '127.0.0.1', done));

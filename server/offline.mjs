@@ -20,7 +20,7 @@ function equal(actual, expected) {
   if (a !== b) throw new Error('expected ' + b + ', got ' + a);
 }
 
-check('sw.js saves exactly the 20 files index.html loads', () => {
+check('sw.js saves exactly the 21 files index.html loads', () => {
   const html = read('index.html');
   const loaded = ['index.html']
     .concat([...html.matchAll(/<link rel="stylesheet" href="([^"]+)"/g)].map((m) => m[1]))
@@ -30,7 +30,7 @@ check('sw.js saves exactly the 20 files index.html loads', () => {
   vm.createContext(sandbox);
   vm.runInContext(read('sw.js') + '\nthis.FILES = FILES;', sandbox);
   equal([...sandbox.FILES].sort(), [...loaded, ...css].sort());
-  equal(sandbox.FILES.length, 20);
+  equal(sandbox.FILES.length, 21);
 });
 
 /* a page with a clock the check moves and sockets it can break */
