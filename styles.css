@@ -84,7 +84,7 @@ button:disabled { opacity: .4; cursor: default; }
 .chips span { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
 
 /* ---------- pages ---------- */
-.page { max-width: 640px; margin: 0 auto; padding: max(22px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) max(32px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left)); }
+.page { max-width: 640px; margin: 0 auto; padding: max(22px, env(safe-area-inset-top)) 20px max(32px, env(safe-area-inset-bottom)); }
 .lede { color: var(--mute); max-width: 34em; }
 
 /* ---------- home ---------- */
@@ -256,7 +256,7 @@ body:has(.home) { background: radial-gradient(ellipse 90% 420px at 80% -40px, rg
 
 /* ---------- popups: a sheet from the bottom, a dialog on a wide screen ---------- */
 #pop { position: fixed; inset: 0; z-index: 5; display: flex; align-items: flex-end; justify-content: center; background: rgba(6,6,8,.62); }
-#pop .box { width: 100%; max-width: 380px; max-height: 90vh; max-height: 90dvh; overflow: auto; padding: 16px max(18px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left)); background: var(--panel); border-top: 2px solid var(--brass); border-radius: 18px 18px 0 0; animation: rise 240ms var(--ease-out) both; }
+#pop .box { width: 100%; max-width: 380px; max-height: 90vh; max-height: 90dvh; overflow: auto; padding: 16px 18px max(20px, env(safe-area-inset-bottom)); background: var(--panel); border-top: 2px solid var(--brass); border-radius: 18px 18px 0 0; animation: rise 240ms var(--ease-out) both; }
 @keyframes rise { from { opacity: 0; transform: translateY(24px); } }
 #pop h2 { margin-bottom: 6px; }
 #pop p { margin-bottom: 12px; }
@@ -282,9 +282,12 @@ body:has(.home) { background: radial-gradient(ellipse 90% 420px at 80% -40px, rg
 @media (min-width: 861px) {
   .play { display: grid; grid-template-columns: minmax(0, 1fr) 320px; grid-template-rows: minmax(0, 1fr); overflow: hidden; }
   .tablecol { min-height: 0; }
-  .scroll { flex: 1; min-height: 0; overflow: auto; padding-bottom: 10px; }
+  /* Side insets belong to the outer edges: the table column takes the left one, the coach column the right one, and a table without the coach takes both. */
+  .scroll { flex: 1; min-height: 0; overflow: auto; padding-bottom: 10px; padding-left: env(safe-area-inset-left); }
+  .play:not(.nocoach) .bar, .play:not(.nocoach) .actions { padding-right: 12px; }
+  .play.nocoach .scroll { padding-right: env(safe-area-inset-right); }
   .actions { margin-top: 0; }
-  .coach { min-height: 0; overflow: auto; margin-top: 0; padding-top: max(14px, env(safe-area-inset-top)); border-top: 0; border-left: 1px solid var(--line); border-radius: 0; }
+  .coach { min-height: 0; overflow: auto; margin-top: 0; padding-top: max(14px, env(safe-area-inset-top)); padding-left: 16px; border-top: 0; border-left: 1px solid var(--line); border-radius: 0; }
   .coach .choices button { background: var(--ink2); }
   #pop { align-items: center; padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
   #pop .box { border: 1px solid var(--line); border-top: 2px solid var(--brass); border-radius: 16px; }
@@ -430,8 +433,8 @@ h1.code { margin: 0; text-align: center; font-size: 56px; }
 /* ---------- a friends' table: each player may hide the coach for themselves ---------- */
 .bar .barend { display: flex; align-items: center; gap: 4px; }
 .coach .hidecoach { float: right; margin: 0 0 8px 10px; }
-.roomnote { margin: 10px 12px 0; }
-.coachoff { display: flex; justify-content: center; padding: 6px 12px 14px; }
+.roomnote { margin: 10px max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left)); }
+.coachoff { display: flex; justify-content: center; padding: 6px 12px max(14px, env(safe-area-inset-bottom)); }
 .bar .showcoach { display: none; }
 @media (min-width: 861px) {
   .play.nocoach { grid-template-columns: minmax(0, 1fr); }
