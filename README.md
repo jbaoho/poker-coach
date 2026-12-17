@@ -22,13 +22,13 @@ Mac), and uses ImageMagick to make the launch pictures smaller when it is instal
 ## Offline copy and updates
 
 Over https or localhost (never from a file), `js/settings.js` registers `sw.js`, which saves a whole copy of
-the 18 files `index.html` loads: `index.html`, `styles.css`, the font and the 15 scripts. Solo play, lessons
+the 19 files `index.html` loads: `index.html`, `styles.css`, the font and the 16 scripts. Solo play, lessons
 and Settings then work offline after one visit; Settings ends with "Saved for offline on <date>" or "Not saved
 for offline". The worker answers only same-origin GETs for those files, and only to the app's own page. `tests.html` and its scripts,
 `server/`, the icons, the launch pictures, other sites and the room WebSocket always go to the network.
 
-When the app opens, and when it comes back after 10 minutes or more hidden, it fetches the 18 files again
-past the browser's cache. If any bytes differ and all 18 arrive with status 200, they are saved whole as the
+When the app opens, and when it comes back after 10 minutes or more hidden, it fetches the 19 files again
+past the browser's cache. If any bytes differ and all 19 arrive with status 200, they are saved whole as the
 next copy; a failed or partial download keeps the current copy. The next copy is used only at a page load, so
 files never come from two copies, and Home shows a Reload bar once it is ready. Host a room, Join and `#room=`
 links check first: a newer copy reloads the app onto the same screen with the code kept before any
@@ -56,6 +56,13 @@ registration in `js/settings.js`. A browser can also clear it by hand: in Chrome
 workers, Unregister; in Safari on iPhone, Settings, Safari, Advanced, Website Data, remove the site.
 
 ## Friends' rooms
+
+**Playground** on Home (and "Open in playground" in a solo hand's review): pick your two cards, 1 to 9 opponents
+(each a pair of cards or "Any two") and the flop, turn and river from a 52-card picker, and it shows every
+player's chance to win or tie with the counting written out: the count, each next card, outs against the rule of 4
+and 2, and what you finish with. It counts every deal when there are 2,000,000 or fewer and otherwise draws 20,000
+from a fixed seed, in 30 ms slices; a new pick cancels the count. The counting is `playground` in `js/equity.js`,
+the screen is `js/playground.js`.
 
 **Play with friends** on Home: design a chibi character, then host a room or join one by its six-character
 code or `#room=` link, with 2 to 10 seats. The host chooses the seats, turn clock, whether the coach gives
