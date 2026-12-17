@@ -346,7 +346,8 @@
       var shown = t.result.showdown && !p.folded ? ' with ' + E.name(E.evaluate(p.hole.concat(t.board))) : '';
       return p.name + ' ' + (p === me ? 'take' : 'takes') + ' ' + money(p.won) + shown;
     });
-    var html = '<h2>Hand review</h2><p>' + esc(winners.join('; ')) + '. Your result: ' + (delta >= 0 ? '+' : '') + money(delta) + '.</p>' + oddsReview(t, session.odds);
+    var html = '<h2>Hand review</h2><p>' + esc(winners.join('; ')) + '. Your result: ' + (delta >= 0 ? '+' : '') + money(delta) + '.</p>' + oddsReview(t, session.odds) +
+      '<p><button class="btn small" data-do="openPlayground">Open in playground</button></p>';
     if (!h.moves.length) html += '<p class="mute">You had no move to make this hand.</p>';
     html += h.moves.map(function (m) {
       return '<div class="item"><div><span class="grade ' + m.grade + '">' + m.grade + '</span> <span class="mute">' + ON_STREET[m.street] + ':</span> ' + esc(m.what) + '</div><div>' + teach(m.reason) + '</div></div>';
@@ -407,7 +408,7 @@
     var fresh = PC.copy.ready ? '<div class="update" role="status"><span>A newer version is ready.</span><button class="btn small charge" data-do="reload">Reload</button></div>' : '';
     return '<div class="page home">' + fresh + trickHtml() +
       '<div class="lead"><h1>Poker coach</h1><p class="lede">Practise Texas Hold\'em against four kinds of player, with a coach asking the questions a good player asks. Play money only.</p>' +
-      '<div class="menu"><button class="btn charge" data-do="play">Play</button><button class="btn friends" data-do="go" data-arg="friends">Play with friends</button><button class="btn" data-do="go" data-arg="lessons">Lessons</button><button class="btn" data-do="go" data-arg="settings">Settings</button></div>' +
+      '<div class="menu"><button class="btn charge" data-do="play">Play</button><button class="btn friends" data-do="go" data-arg="friends">Play with friends</button><button class="btn" data-do="go" data-arg="lessons">Lessons</button><button class="btn" data-do="go" data-arg="playground">Playground</button><button class="btn" data-do="go" data-arg="settings">Settings</button></div>' +
       '<dl class="ledger" id="stats"><div><dt>Hands played</dt><dd>' + stats.hands + '</dd></div><div><dt>Moves graded Good</dt><dd>' + share + '</dd></div>' +
       '<div><dt>Net</dt><dd class="' + (stats.net > 0 ? 'up' : stats.net < 0 ? 'down' : '') + '">' + net + '</dd></div></dl></div>' +
       '<div class="rankings"><h2>Hand rankings, best first</h2><ol class="ranks">' + RANKINGS.map(function (r) {
@@ -786,6 +787,13 @@
 
   var handlers = {
     reload: function () { location.reload(); },
+    /* the hand just played, set up in the playground: the opponents whose cards were shown, the rest as any two cards */
+    openPlayground: function () {
+      var t = session.table, opps = [];
+      t.players.forEach(function (p, i) { if (i && !p.out && !p.folded) opps.push(revealed(i) && p.hole.length === 2 && p.hole[0] !== null ? p.hole.slice() : null); });
+      PC.playground.load({ you: t.players[0].hole.slice(), board: t.board.slice(), opps: opps });
+      go('playground');
+    },
     go: go,
     lesson: function (id) { openLesson(id); },
     again: function () { openLesson(run.lesson.id, true); },

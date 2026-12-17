@@ -1,4 +1,4 @@
-/* Keeps a whole copy of the 18 files index.html loads, so solo play and lessons work offline, and swaps
+/* Keeps a whole copy of the 19 files index.html loads, so solo play and lessons work offline, and swaps
    in a newer copy only at a page load. Everything else (tests.html and its scripts, server/, icons,
    launch pictures, other sites, the room WebSocket) is never answered from here.
    To retire this worker, see "Turning the offline copy off" in README.md. */
@@ -7,7 +7,7 @@
 /* Keep in step with what index.html loads; `node server/offline.mjs` fails when they differ. */
 var FILES = ['index.html', 'styles.css', 'fonts/big-shoulders-display.woff2'].concat([
   'cards', 'evaluator', 'equity', 'settings', 'engine', 'bots', 'deal', 'chibi', 'room', 'coach',
-  'lessons', 'lessons-advanced', 'ui', 'friends', 'intro'
+  'lessons', 'lessons-advanced', 'ui', 'friends', 'playground', 'intro'
 ].map(function (name) { return 'js/' + name + '.js'; }));
 
 var PREFIX = 'pc-copy-';
@@ -30,7 +30,7 @@ function setMeta(state) {
   return caches.open(META).then(function (c) { return c.put('state', new Response(JSON.stringify(state))); });
 }
 
-/* All 18 from the network, never from the browser's own cache. Rejects when any is unreachable; resolves
+/* All 19 from the network, never from the browser's own cache. Rejects when any is unreachable; resolves
    {bad: true} when any answer is not a 200. */
 function download() {
   return Promise.all(FILES.map(function (file) {
@@ -48,7 +48,7 @@ function same(a, b) {
   return true;
 }
 
-/* Saves a copy whole under its own name; it only counts once all 18 are in. */
+/* Saves a copy whole under its own name; it only counts once all 19 are in. */
 function save(got) {
   var name = PREFIX + Date.now();
   return caches.open(name).then(function (c) {

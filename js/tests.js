@@ -1056,6 +1056,42 @@
     equal(PC.chibi.BOTS.length, B.NAMES.length + 1, 'a look for every bot a ten-seat room can hold');
   });
 
+  /* The playground's counting (approved plan): A♥ K♥ against Q♣ Q♦ on J♥ 7♥ 2♣, worked out by hand-run counts. */
+  function pg(you, opps, board) {
+    var job = PC.equity.playground(h(you), opps.map(function (o) { return o ? h(o) : null; }), h(board));
+    return job;
+  }
+  test('the playground counts A♥ K♥ against Q♣ Q♦ on J♥ 7♥ 2♣: 539 wins, 0 ties, 451 losses of 990', function () {
+    var job = pg('Ah Kh', ['Qc Qd'], 'Jh 7h 2c');
+    ok(job.step() && job.exact, 'counted in one go, exactly');
+    var r = job.result;
+    equal([r.deals, r.wins[0], r.ties[0], r.deals - r.wins[0] - r.ties[0]], [990, 539, 0, 451]);
+    equal(r.ranks[0][5], 359, 'a flush in 359 of 990');
+    equal([r.next[C.parse('3h')].win, r.next[C.parse('3h')].n, r.next[C.parse('Qs')].win, r.next[C.parse('Qs')].n], [44, 44, 10, 44]);
+    var sum = 0;
+    Object.keys(r.next).forEach(function (c) { sum += r.next[c].win; });
+    equal(sum, 1078, 'the 45 turn cards');
+  });
+  test('the playground finds 15 outs: 9 hearts, 3 kings and 3 aces', function () {
+    equal(PC.equity.outs([h('Ah Kh'), h('Qc Qd')], h('Jh 7h 2c')).length, 15);
+  });
+  test('against any two cards on that flop there are 1,070,190 deals, 71.80% wins and 0.72% ties', function () {
+    var job = pg('Ah Kh', [null], 'Jh 7h 2c');
+    equal([job.deals, job.exact], [1070190, true]);
+    job.step();
+    equal([(job.result.win[0] * 100).toFixed(2), (job.result.tie[0] * 100).toFixed(2)], ['71.80', '0.72']);
+  });
+  test('the playground counts exactly up to 2,000,000 deals and otherwise samples 20,000 (any two cards before the flop)', function () {
+    var two = pg('Ah Kh', ['Qc Qd'], '');
+    equal([two.deals, two.exact], [1712304, true], 'two players before the flop');
+    var three = pg('Ah Kh', ['Qc Qd', '2s 2d'], '');
+    equal([three.deals, three.exact], [1370754, true], 'three players before the flop: 46 choose 5, still under the limit');
+    var any = pg('Ah Kh', [null], '');
+    equal([any.deals, any.exact], [20000, false], 'any two cards before the flop');
+    any.step();
+    equal(any.result.ranks[0].reduce(function (a, b) { return a + b; }, 0), 20000);
+  });
+
   PC.tests = {
     list: tests, simulate: simulate,
     run: function (only) {
