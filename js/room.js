@@ -16,7 +16,7 @@
   var ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
   var CLOCKS = [30, 45, 60, 0]; /* seconds; 0 is no clock */
   var BOT_PAUSE = 700;    /* a bot's move takes this long */
-  var GRACE = 5000;       /* a dropped player has this long to come back before their turn is played */
+  var GRACE = 5000;       /* in a room with a clock, or for a seat that is leaving, a dropped player has this long to come back before their turn is played */
   var BYTES_WAIT = 5000;  /* the longest a deal waits for a connected player's random bytes */
   var NEXT_HAND = 8000;   /* the review between two hands */
   var CLOSE_AFTER = 30 * 60 * 1000;
@@ -101,7 +101,9 @@
 
   /* state: null for a room nobody has made, or what an earlier Dealer left in .state; it is plain
      data, so a server can store it between messages.
-     io: {send(id, message), bind(conn, id), reply(conn, message), now(), random(), closeAfter} */
+     io: {send(id, message), bind(conn, id), reply(conn, message), now(), random(), closeAfter,
+          vapid (the public key a page subscribes to), pushHosts (extra host:port stand-ins a subscription may name),
+          alert(id, {sub, body, hand, ttl}) (send one web push; the dealer calls it at most once per person per turn)} */
   function Dealer(state, io) {
     this.state = state || null;
     this.io = io;
@@ -347,8 +349,9 @@
     if (seat.bot || seat.leaving === 'left') return h.actAt;
     var person = s.people[seat.id];
     if (person && person.online) return h.clockAt;
-    /* no clock: nothing is played for someone who is away; the host may play their turn (skip) */
-    if (!s.settings.clock) return null;
+    /* no clock: nothing is played for an away player; the host may play their turn (skip). A seat the host
+       removed still plays out after the grace, so a removal cannot stall the table. */
+    if (!s.settings.clock && !seat.leaving) return null;
     var away = Math.max(h.actAt, (person ? person.offlineAt : 0) + GRACE);
     return h.clockAt ? Math.min(away, h.clockAt) : away;
   };
@@ -753,7 +756,7 @@
   function connect(options) {
     var server = options.server || PC.room.SERVER;
     var room = { code: options.code || newCode() }, socket = null, ping = null, delay = 1000, done = false;
-    var retry = null, pong = null;
+    var retry = null, pong = null, stuck = null;
     var client = room.client = new Client(Object.assign({}, options, {
       id: options.id || browserId(),
       send: function (m) { room.send(m); },
@@ -767,6 +770,7 @@
       done = true;
       clearInterval(ping);
       clearTimeout(pong);
+      clearTimeout(stuck);
       clearTimeout(retry);
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', wake);
@@ -775,9 +779,10 @@
       }
       socket.close();
     }
-    function open() {
+    function open(watched) {
       clearTimeout(retry);
       var mine = socket = new WebSocket(server + '/room/' + room.code);
+      if (watched) watch(mine);
       socket.onopen = function () {
         delay = 1000;
         ping = setInterval(function () { socket.send('ping'); }, 30000);
@@ -800,27 +805,27 @@
         delay = Math.min(8000, delay * 2 || 1000);
       };
     }
+    /* A socket still connecting CONNECT_WAIT after the page came back is closed and opened again, and the
+       new one is watched the same way: WebKit bug 308073 reports new sockets that hang after an iPhone
+       resumes. */
+    function watch(mine) {
+      clearTimeout(stuck);
+      stuck = setTimeout(function () {
+        if (done || socket !== mine || mine.readyState !== 0) return;
+        mine.onclose = mine.onmessage = mine.onopen = null;
+        try { mine.close(); } catch (e) { /* already gone */ }
+        delay = 1000;
+        open(true);
+      }, CONNECT_WAIT);
+    }
     /* A phone that sleeps or loses signal can leave a socket that reads open but carries nothing, and its
        close event may never come. Back in view or online, a closed socket is replaced at once, and an open
        one must answer a ping within PONG_WAIT or it is dropped (its handlers detached, so its late close
        cannot start a second reconnect) and replaced. */
-    /* a socket that is still connecting this long after the page came back is closed and opened again:
-       WebKit bug 308073 reports new sockets that hang after an iPhone resumes */
-    function replaceIfStuck() {
-      var stuck = socket;
-      clearTimeout(pong);
-      pong = setTimeout(function () {
-        if (done || socket !== stuck || stuck.readyState !== 0) return;
-        stuck.onclose = stuck.onmessage = stuck.onopen = null;
-        try { stuck.close(); } catch (e) { /* already gone */ }
-        delay = 1000;
-        open();
-      }, CONNECT_WAIT);
-    }
     function wake() {
       if (done || (typeof document !== 'undefined' && document.hidden)) return;
-      if (!socket || socket.readyState > 1) { delay = 1000; return open(); }
-      if (socket.readyState === 0) return replaceIfStuck();
+      if (!socket || socket.readyState > 1) { delay = 1000; return open(true); }
+      if (socket.readyState === 0) return watch(socket);
       clearTimeout(pong);
       socket.send('ping');
       pong = setTimeout(function () {
@@ -831,7 +836,7 @@
         try { dead.close(); } catch (e) { /* already gone */ }
         if (options.on) options.on({ t: 'closed', elsewhere: false });
         delay = 1000;
-        open();
+        open(true);
       }, PONG_WAIT);
     }
     if (typeof document !== 'undefined') {

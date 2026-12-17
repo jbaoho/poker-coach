@@ -94,6 +94,7 @@ check('coming back, an open socket that answers no ping within 3 seconds is repl
   equal(w.sockets.length, 1);
   w.advance(1);
   equal(w.sockets.length, 2);
+  w.sockets[1].open();
   w.sockets[0].drop();
   w.advance(20000);
   equal(w.sockets.length, 2);
@@ -123,6 +124,17 @@ check('coming back, a socket still connecting after 5 seconds is replaced once',
   w.sockets[1].open();
   w.advance(20000);
   equal(w.sockets.length, 2);
+});
+check('the socket that coming back opens is also replaced when it hangs, and so is its replacement', () => {
+  const w = room();
+  w.sockets[0].drop();
+  w.listeners.visibilitychange();
+  equal(w.sockets.length, 2);
+  w.advance(5000);
+  equal(w.sockets.length, 3);
+  w.sockets[2].open();
+  w.advance(20000);
+  equal(w.sockets.length, 3);
 });
 check('the page tells the room when it goes out of view and comes back', () => {
   const w = room();

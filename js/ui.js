@@ -274,7 +274,7 @@
 
   /* The bet controls of a table in play or of a room. o: {table: {currentBet, bb, unit, street, pot()},
      state (holds raiseTo), legal (null unless it is your turn), blocked, waiting (who to wait for),
-     acts (the data-do prefix)} */
+     acts (the data-do prefix), aside (HTML shown after the waiting line)} */
   function betBar(o) {
     var t = o.table, h = o.state, L = o.legal, mine = !!L;
     var off = !mine || o.blocked ? ' disabled' : '';

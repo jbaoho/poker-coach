@@ -140,6 +140,8 @@
   }
   function leave() {
     if (!at) return;
+    /* a seat this page gave up is not remembered, so a later alert for it cannot walk back into it */
+    if (S.loadSeat() === at.link.code) S.saveSeat('');
     at.link.send({ t: 'leave' });
     at.link.close();
     at = null;
@@ -584,7 +586,10 @@
   /* a tapped alert reaches an open page through the worker */
   if (A.available) {
     navigator.serviceWorker.addEventListener('message', function (ev) {
-      if (ev.data && ev.data.t === 'open-room' && R.isCode(ev.data.code)) openRoom(ev.data.code);
+      if (!ev.data || ev.data.t !== 'open-room' || !R.isCode(ev.data.code)) return;
+      /* an alert for another room never takes a player out of the one they are in */
+      if (at && at.link.code !== ev.data.code) return;
+      openRoom(ev.data.code);
     });
   }
   follow();

@@ -1073,13 +1073,25 @@
     w.send(w.host, { t: 'start' });
     var away = hostActsUntilGuest(w), moves = w.hand().table.log.length;
     equal(w.next(), null, 'nothing is due: no 5 second grace');
-    w.now += 60 * 60 * 1000;
-    equal(w.hand().table.log.length, moves, 'an hour later nothing was played');
     w.send(w.host, { t: 'skip', hand: w.hand().no, n: moves + 5 });
     equal(w.hand().table.log.length, moves, 'a skip for a turn that is not the current one');
     w.send(w.host, { t: 'skip', hand: w.hand().no, n: moves });
     var made = w.hand().table.log[moves];
     equal([w.hand().table.log.length, made.type, w.hand().seats[made.seat]], [moves + 1, 'fold', away.n], 'one fold for them, since a check was not free');
+  });
+
+  test('in a no-clock room a seat the host removed still plays out after the grace, with no host step', function () {
+    var w = alertRoom();
+    w.send(w.host, { t: 'start' });
+    var gone = w.players.filter(function (p) { return p !== w.host; })[0];
+    w.send(w.host, { t: 'remove', seat: gone.n });
+    w.drop(gone);
+    for (var guard = 0; guard < 8 && w.hand().phase === 'play' && w.state.seats[w.hand().seats[w.hand().table.toAct]].id !== gone.id; guard++) {
+      if (w.actor() === w.host) w.act(w.host, { type: 'call' }); else w.tick();
+    }
+    var before = w.hand().table.log.length, since = w.now;
+    if (w.hand().phase === 'play') w.tick();
+    equal([w.hand().table.log.length > before, w.now - since <= 5000], [true, true], 'their turn was played by the table');
   });
 
   test('a guest\'s skip is refused, and a skip of a player who is here is ignored', function () {

@@ -37,7 +37,11 @@ export class Room {
     ctx.blockConcurrencyWhile(async () => {
       this.state = (await ctx.storage.get('room')) || null;
       this.code = (await ctx.storage.get('code')) || '';
-      this.keys = await (await env.KEYS.get(env.KEYS.idFromName('signing')).fetch('https://keys/')).json();
+      this.keys = null;
+      /* only a room with no clock sends alerts; a failed read leaves the room playing without them */
+      if (!this.state || !this.state.settings.clock) {
+        try { this.keys = await (await env.KEYS.get(env.KEYS.idFromName('signing')).fetch('https://keys/')).json(); } catch (e) { console.log('alert key not read:', e && e.message); }
+      }
     });
   }
 
@@ -61,7 +65,7 @@ export class Room {
       now: () => Date.now(),
       random: Math.random,
       closeAfter: Number(this.env.CLOSE_AFTER_MS) || 0,
-      vapid: this.keys.publicKey,
+      vapid: this.keys && this.keys.publicKey,
       pushHosts: String(this.env.PUSH_HOSTS || '').split(',').filter(Boolean),
       alert: (id, alert) => this.outbox.push(Object.assign({ id }, alert)),
       reply: (conn, message) => send(conn.ws, message),
@@ -105,6 +109,7 @@ export class Room {
      any other failure is logged once and not retried. */
   async deliver() {
     const alerts = this.outbox.splice(0);
+    if (!this.keys) return;
     for (const alert of alerts) {
       try {
         const { sub } = alert;
