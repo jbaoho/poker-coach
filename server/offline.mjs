@@ -132,9 +132,11 @@ check('the socket that coming back opens is also replaced when it hangs, and so 
   equal(w.sockets.length, 2);
   w.advance(5000);
   equal(w.sockets.length, 3);
-  w.sockets[2].open();
+  w.advance(5000);
+  equal(w.sockets.length, 4);
+  w.sockets[3].open();
   w.advance(20000);
-  equal(w.sockets.length, 3);
+  equal(w.sockets.length, 4);
 });
 check('the page tells the room when it goes out of view and comes back', () => {
   const w = room();
