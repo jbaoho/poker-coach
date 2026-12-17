@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" preserveAspectRatio="xMidYMid slice">
+  <!-- Source of the app icons: the ace of spades fanned over a red card back, on the app's red glow. Opaque and square: iOS rounds the corners itself. -->
+  <style>@font-face { font-family: "Big Shoulders Display"; src: url("../fonts/big-shoulders-display.woff2") format("woff2"); font-weight: 100 900; }</style>
+  <defs>
+    <radialGradient id="glow" cx="50%" cy="56%" r="75%">
+      <stop offset="0" stop-color="#5A1A26"/><stop offset=".55" stop-color="#1B1417"/><stop offset="1" stop-color="#0A0A0B"/>
+    </radialGradient>
+    <pattern id="weave" width="36" height="36" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <path d="M0 0H36M0 0V36" stroke="#fff" stroke-opacity=".22" stroke-width="3" fill="none"/>
+    </pattern>
+    <path id="spade" d="M50 4C50 4 10 36 10 62C10 79 25 87 38 80C42 78 44 76 46 74C45 84 42 91 35 97H65C58 91 55 84 54 74C56 76 58 78 62 80C75 87 90 79 90 62C90 36 50 4 50 4Z"/>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#glow)"/>
+  <g transform="translate(512 540) scale(1)">
+    <g transform="translate(-92 14) rotate(-14)">
+      <rect x="-210" y="-294" width="420" height="588" rx="34" fill="#A3192B"/>
+      <rect x="-210" y="-294" width="420" height="588" rx="34" fill="url(#weave)"/>
+      <rect x="-190" y="-274" width="380" height="548" rx="22" fill="none" stroke="#D6B26E" stroke-opacity=".75" stroke-width="6"/>
+    </g>
+    <g transform="translate(88 0) rotate(9)">
+      <rect x="-210" y="-294" width="420" height="588" rx="34" fill="#000" opacity=".35" transform="translate(0 10)"/>
+      <rect x="-210" y="-294" width="420" height="588" rx="34" fill="#F8F3EA"/>
+      <text x="-178" y="-152" font-family="Big Shoulders Display, Arial Narrow, sans-serif" font-weight="800" font-size="150" fill="#17171A">A</text>
+      <use href="#spade" transform="translate(-182 -126) scale(.76)" fill="#17171A"/>
+      <use href="#spade" transform="translate(-100 -78) scale(2)" fill="#17171A"/>
+    </g>
+  </g>
+</svg>
