@@ -3,6 +3,7 @@
 (function (PC) {
   'use strict';
   var R = PC.room, H = PC.chibi, K = PC.coach, S = PC.settings, C = PC.cards, E = PC.evaluator;
+  var P = PC.copy;
   var kit = PC.ui.kit, esc = kit.esc, money = kit.money;
   var app = document.getElementById('app');
   /* a link sent from a page opened from a file has to lead somewhere a friend can reach */
@@ -11,6 +12,7 @@
 
   var code = ''; /* what has been typed on the Join screen */
   var joinError = '';
+  var hostError = '';
   var choices = { seats: 6, clock: 45, hints: true, bots: false };
   var back = 'friends'; /* where the designer's Done returns */
   var at = null; /* the room this page is in */
@@ -87,7 +89,7 @@
       '<label class="field"><span>Coach hints</span>' + options('hints', [[true, 'On: anyone may ask'], [false, 'Off for everyone']]) + '</label>' +
       '<label class="field"><span>Empty seats</span>' + options('bots', [[false, 'Stay open'], [true, 'Filled by bots']]) + '</label>' +
       '<p class="mute fine">Buy-in ' + money(s.buyIn) + ', blinds ' + money(s.smallBlind) + ' / ' + money(s.bigBlind) + ', from Settings.</p>' +
-      '<p class="error" role="alert">' + esc(R.cleanSettings(roomSettings()) ? '' : 'A room cannot be played with these money settings.') + '</p>' +
+      '<p class="error" role="alert">' + esc(R.cleanSettings(roomSettings()) ? hostError : 'A room cannot be played with these money settings.') + '</p>' +
       '<div class="stack"><button class="btn charge" data-do="create">Create room</button></div></div>';
   };
 
@@ -105,6 +107,24 @@
   };
 
   /* ---------- the room ---------- */
+  /* Before a room connects, look for a newer copy of this app: rooms never run old code. A newer one
+     reloads onto this screen with the code kept; with no connection no socket is opened. */
+  var checking = false;
+  function goOnline(screen, typed, then) {
+    if (checking) return;
+    checking = true;
+    hostError = '';
+    P.fresh().then(function (verdict) {
+      checking = false;
+      if (verdict === 'reload') return P.reloadInto({ screen: screen, code: typed });
+      if (verdict === 'offline') {
+        if (screen === 'host') hostError = P.OFFLINE;
+        else { joinError = P.OFFLINE; code = typed; }
+        return kit.go(screen);
+      }
+      then();
+    });
+  }
   function enter(wanted) {
     leave();
     var room = { table: null, faces: {}, hand: null, last: null, clockEnds: null, lost: '', notice: '' };
@@ -416,8 +436,8 @@
       redraw();
     },
     random: function () { save(H.random()); redraw(); },
-    create: function () { if (R.cleanSettings(roomSettings())) enter(''); },
-    join: function () { if (R.isCode(code)) enter(code); },
+    create: function () { if (R.cleanSettings(roomSettings())) goOnline('host', '', function () { enter(''); }); },
+    join: function () { if (R.isCode(code)) goOnline('join', code, function () { enter(code); }); },
     leave: function () { kit.closePop(); leave(); kit.go('friends'); },
     start: function () { at.link.send({ t: 'start' }); },
     rebuy: function () { at.link.send({ t: 'rebuy' }); },
@@ -502,7 +522,15 @@
     joinError = '';
     try { history.replaceState(null, '', location.href.split('#')[0]); } catch (e) { /* a file page may refuse */ }
     kit.go('join');
+    /* the link only fills in the code, but a newer copy is wanted before anyone joins */
+    P.fresh().then(function (verdict) {
+      if (verdict === 'reload') P.reloadInto({ screen: 'join', code: found });
+      else if (verdict === 'offline') { joinError = P.OFFLINE; if (kit.screen() === 'join') kit.go('join'); }
+    });
   }
   window.addEventListener('hashchange', follow);
   follow();
+  var resume = P.resumed();
+  if (resume && resume.screen === 'host') kit.go('host');
+  else if (resume && resume.screen === 'join' && R.isCode(resume.code)) { code = resume.code; kit.go('join'); }
 })(window.PC = window.PC || {});

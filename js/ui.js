@@ -404,7 +404,8 @@
   function homeHtml() {
     var share = stats.moves ? Math.round(stats.good / stats.moves * 100) + '%' : '–';
     var net = (stats.net > 0 ? '+' : '') + money(stats.net);
-    return '<div class="page home">' + trickHtml() +
+    var fresh = PC.copy.ready ? '<div class="update" role="status"><span>A newer version is ready.</span><button class="btn small charge" data-do="reload">Reload</button></div>' : '';
+    return '<div class="page home">' + fresh + trickHtml() +
       '<div class="lead"><h1>Poker coach</h1><p class="lede">Practise Texas Hold\'em against four kinds of player, with a coach asking the questions a good player asks. Play money only.</p>' +
       '<div class="menu"><button class="btn charge" data-do="play">Play</button><button class="btn friends" data-do="go" data-arg="friends">Play with friends</button><button class="btn" data-do="go" data-arg="lessons">Lessons</button><button class="btn" data-do="go" data-arg="settings">Settings</button></div>' +
       '<dl class="ledger" id="stats"><div><dt>Hands played</dt><dd>' + stats.hands + '</dd></div><div><dt>Moves graded Good</dt><dd>' + share + '</dd></div>' +
@@ -596,7 +597,8 @@
       field('Coach', select('coach', s.coach, [['quiz', 'Quiz every street'], ['hints', 'Hints when asked'], ['off', 'Off']])) +
       field('Opponent types', select('showStyles', s.showStyles, [[false, 'Hidden until guessed'], [true, 'Always shown']])) +
       field('Show folded hands', select('showFolded', s.showFolded, [[true, 'On'], [false, 'Off']])) +
-      '<button class="btn small" data-do="reset">Reset to defaults</button></section></div>';
+      '<button class="btn small" data-do="reset">Reset to defaults</button></section>' +
+      '<p class="mute offline" id="offline">' + (PC.copy.saved && PC.copy.savedAt ? 'Saved for offline on ' + esc(PC.copy.when(PC.copy.savedAt)) : 'Not saved for offline') + '</p></div>';
   }
 
   function commit() {
@@ -783,6 +785,7 @@
   }
 
   var handlers = {
+    reload: function () { location.reload(); },
     go: go,
     lesson: function (id) { openLesson(id); },
     again: function () { openLesson(run.lesson.id, true); },
@@ -864,6 +867,15 @@
   document.addEventListener('visibilitychange', function () { if (document.hidden) stopTrick(); else playTrick(); });
   calm.addEventListener('change', playTrick);
   window.addEventListener('resize', layoutSeats);
+
+  /* a newer copy arrives, or the saved date is learned, after the screen was drawn */
+  PC.copy.onChange(function () {
+    if (screen === 'home') render();
+    else if (screen === 'settings') {
+      var line = document.getElementById('offline');
+      if (line) line.textContent = PC.copy.saved && PC.copy.savedAt ? 'Saved for offline on ' + PC.copy.when(PC.copy.savedAt) : 'Not saved for offline';
+    }
+  });
 
   render();
   PC.ui = {

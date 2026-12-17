@@ -90,6 +90,98 @@
     return problem(s) ? defaults() : s;
   }
 
+  /* The offline copy kept by sw.js. Only where a worker may run (https or localhost); from a file nothing
+     here does anything, and rooms are not held back. */
+  var copy = (function () {
+    var ANSWER_WAIT = 8000; /* ms a check may take, the 18-file download included */
+    var HIDDEN_MIN = 10 * 60 * 1000; /* back from this long hidden, look for a newer copy */
+    var OFFLINE = 'Rooms need an internet connection. Solo play and lessons work offline.';
+    var listeners = [];
+    var c = { OFFLINE: OFFLINE, ready: false, savedAt: null, saved: false, controlled: false };
+    var served = typeof navigator !== 'undefined' && 'serviceWorker' in navigator && typeof location !== 'undefined' &&
+      (location.protocol === 'https:' || (location.protocol === 'http:' && /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)));
+    c.supported = served;
+    function changed() { listeners.forEach(function (fn) { fn(); }); }
+    c.onChange = function (fn) { listeners.push(fn); };
+
+    /* a worker that never answers (stopped, replaced, or failing) is a failed check, so nothing waits on it */
+    function ask(word) {
+      return new Promise(function (resolve) {
+        var worker = navigator.serviceWorker.controller;
+        if (!worker) return resolve(null);
+        var channel = new MessageChannel();
+        var timer = setTimeout(function () { resolve({ state: 'failed' }); }, ANSWER_WAIT);
+        channel.port1.onmessage = function (ev) { clearTimeout(timer); resolve(ev.data); };
+        worker.postMessage(word, [channel.port2]);
+      });
+    }
+    function take(r) {
+      if (!r) return r;
+      var before = [c.ready, c.savedAt, c.saved].join();
+      if ('ready' in r) { c.ready = !!r.ready; c.savedAt = r.savedAt || null; c.saved = !!r.saved; }
+      if ([c.ready, c.savedAt, c.saved].join() !== before) changed();
+      return r;
+    }
+    /* Looks for a newer copy; resolves {state: 'same'|'saved'|'failed'|'offline'|null, ready}. */
+    c.check = function () {
+      if (!c.supported || !navigator.onLine) return Promise.resolve(navigator.onLine === false && c.supported ? { state: 'offline' } : null);
+      return ask('check').then(take);
+    };
+    /* Before a room connects: resolves 'reload' (a newer copy is waiting), 'offline' (no connection or a
+       check that did not finish) or 'go'. */
+    c.fresh = function () {
+      if (!c.supported || !navigator.serviceWorker.controller) return Promise.resolve('go');
+      return c.check().then(function (r) {
+        if (c.ready) return 'reload';
+        return r && (r.state === 'offline' || r.state === 'failed') ? 'offline' : 'go';
+      });
+    };
+    c.when = function (d) {
+      return d ? new Date(d).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' }) : '';
+    };
+    var KEEP = 'pokercoach.resume';
+    /* a reload into a newer copy lands back where the player was */
+    c.reloadInto = function (where) {
+      try { window.sessionStorage.setItem(KEEP, JSON.stringify(where)); } catch (e) { /* no storage: lands on Home */ }
+      location.reload();
+    };
+    c.resumed = function () {
+      try {
+        var v = window.sessionStorage.getItem(KEEP);
+        window.sessionStorage.removeItem(KEEP);
+        return v ? JSON.parse(v) : null;
+      } catch (e) { return null; }
+    };
+
+    if (served) {
+      var hiddenAt = 0;
+      window.addEventListener('load', function () {
+        navigator.serviceWorker.register('sw.js', { scope: './', updateViaCache: 'none' }).then(function () {
+          return navigator.serviceWorker.ready;
+        }).then(function () {
+          /* a first visit has no controller until the worker claims the page */
+          if (navigator.serviceWorker.controller) return;
+          return new Promise(function (resolve) {
+            navigator.serviceWorker.addEventListener('controllerchange', resolve, { once: true });
+            setTimeout(resolve, 3000);
+          });
+        }).then(function () {
+          ask('status').then(take);
+          return c.check();
+        }).catch(function () { /* the worker is refused: play on without a copy */ });
+        /* installed to the Home Screen: ask for storage the system keeps */
+        var installed = (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+        if (installed && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function () { /* refused: stays as it is */ });
+      });
+      document.addEventListener('visibilitychange', function () {
+        if (document.hidden) hiddenAt = Date.now();
+        else if (hiddenAt && Date.now() - hiddenAt >= HIDDEN_MIN) { hiddenAt = 0; c.check(); }
+      });
+    }
+    return c;
+  })();
+
+  PC.copy = copy;
   PC.settings = {
     defaults: defaults, load: load, save: function (s) { write('settings', s); }, problem: problem,
     money: money, sorted: sorted, unit: unit, startingStack: startingStack, rack: rack, breakdown: breakdown,

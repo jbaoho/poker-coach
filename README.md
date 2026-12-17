@@ -19,12 +19,48 @@ both orientations, each the loading screen's first frame) are committed. To redr
 `icons/icon.svg` or adding an iPhone size, run `./render.sh`; it needs Google Chrome and `sips` (both on a
 Mac), and uses ImageMagick to make the launch pictures smaller when it is installed.
 
+## Offline copy and updates
+
+Over https or localhost (never from a file), `js/settings.js` registers `sw.js`, which saves a whole copy of
+the 18 files `index.html` loads: `index.html`, `styles.css`, the font and the 15 scripts. Solo play, lessons
+and Settings then work offline after one visit; Settings ends with "Saved for offline on <date>" or "Not saved
+for offline". The worker answers only same-origin GETs for those files, and only to the app's own page. `tests.html` and its scripts,
+`server/`, the icons, the launch pictures, other sites and the room WebSocket always go to the network.
+
+When the app opens, and when it comes back after 10 minutes or more hidden, it fetches the 18 files again
+past the browser's cache. If any bytes differ and all 18 arrive with status 200, they are saved whole as the
+next copy; a failed or partial download keeps the current copy. The next copy is used only at a page load, so
+files never come from two copies, and Home shows a Reload bar once it is ready. Host a room, Join and `#room=`
+links check first: a newer copy reloads the app onto the same screen with the code kept before any
+connection is made, and with no connection the app says rooms need one and opens no socket. In an installed
+app `navigator.storage.persist()` asks the system to keep the copy.
+
+When a file is added to or removed from `index.html`, change the list at the top of `sw.js` to match;
+`node server/offline.mjs` fails when they differ, and also checks the room's reconnect after sleep.
+
+### Turning the offline copy off
+
+Phones keep the worker until it is replaced. To retire it, deploy a `sw.js` that clears the copy and removes
+itself, and stop registering it:
+
+```js
+self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('activate', (e) => e.waitUntil(
+  caches.keys().then((names) => Promise.all(names.map((n) => caches.delete(n))))
+    .then(() => self.registration.unregister())
+    .then(() => self.clients.matchAll()).then((all) => all.forEach((c) => c.navigate(c.url)))));
+```
+
+Keep that file deployed until installed copies have opened the app once, then delete `sw.js` and the
+registration in `js/settings.js`. A browser can also clear it by hand: in Chrome, Application, Service
+workers, Unregister; in Safari on iPhone, Settings, Safari, Advanced, Website Data, remove the site.
+
 ## Friends' rooms
 
 **Play with friends** on Home: design a chibi character, then host a room or join one by its six-character
 code or `#room=` link, with 2 to 10 seats. The host chooses the seats, turn clock, whether the coach gives
 hints and whether bots fill empty seats. Where hints are on, each player can hide the coach for themselves;
-this browser remembers it. Only a room uses the network: it connects to a small server in
+this browser remembers it. Apart from the update check above, only a room uses the network: it connects to a small server in
 `server/`, a Cloudflare Worker with one Durable Object per room, which deploys from `main`. The screens are
 in `js/friends.js`, the dealer and connection in `js/room.js`.
 
@@ -36,4 +72,5 @@ the hand each app checks those against the seals, so folded cards stay sealed. T
 card, a card nobody opens is never checked, and the check trusts that every player was shown the same seals
 and bytes.
 
+`node server/offline.mjs` checks the offline file list and the reconnect after sleep without a browser.
 `node server/journey.mjs` checks rooms end to end in Cloudflare's local runtime.
