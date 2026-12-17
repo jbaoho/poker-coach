@@ -104,6 +104,8 @@ body:has(.home) { background: radial-gradient(ellipse 90% 420px at 80% -40px, rg
 .trick .spark:nth-of-type(even) { background: var(--red-light); }
 .trick.still .flip { transform: translateY(-50px) rotate(-8deg) rotateY(180deg) scale(1.1); }
 .home .lede { margin: 12px 0 20px; }
+.update { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 16px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.settings .offline { margin: 24px 0 8px; font-size: 13px; }
 .menu { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .menu .charge { grid-column: 1 / -1; min-height: 54px; font: 700 21px var(--display); letter-spacing: .02em; }
 .ledger { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 22px 0 6px; border-block: 1px solid var(--line); }

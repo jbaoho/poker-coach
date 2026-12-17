@@ -14,6 +14,7 @@
   var BYTES_WAIT = 5000;  /* the longest a deal waits for a connected player's random bytes */
   var NEXT_HAND = 8000;   /* the review between two hands */
   var CLOSE_AFTER = 30 * 60 * 1000;
+  var PONG_WAIT = 3000; /* ms a ping may go unanswered before the socket is called dead */
   var ELSEWHERE = 4000;   /* the WebSocket close code for a seat opened on another connection */
 
   function newCode() {
@@ -600,6 +601,7 @@
   function connect(options) {
     var server = options.server || PC.room.SERVER;
     var room = { code: options.code || newCode() }, socket = null, ping = null, delay = 1000, done = false;
+    var retry = null, pong = null;
     var client = room.client = new Client(Object.assign({}, options, {
       id: options.id || browserId(),
       send: function (m) { room.send(m); },
@@ -612,27 +614,65 @@
     function finish() {
       done = true;
       clearInterval(ping);
+      clearTimeout(pong);
+      clearTimeout(retry);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', wake);
+        window.removeEventListener('online', wake);
+      }
       socket.close();
     }
     function open() {
-      socket = new WebSocket(server + '/room/' + room.code);
+      clearTimeout(retry);
+      var mine = socket = new WebSocket(server + '/room/' + room.code);
       socket.onopen = function () {
         delay = 1000;
         ping = setInterval(function () { socket.send('ping'); }, 30000);
         client.open();
       };
-      socket.onmessage = function (ev) { if (ev.data !== 'pong') client.receive(JSON.parse(ev.data)); };
+      socket.onmessage = function (ev) {
+        if (ev.data === 'pong') clearTimeout(pong);
+        else client.receive(JSON.parse(ev.data));
+      };
       socket.onclose = function (ev) {
+        if (mine !== socket) return;
         clearInterval(ping);
+        clearTimeout(pong);
         if (done) return;
         /* opened again elsewhere with the same id: coming back would take the seat off that tab */
         if (ev.code === ELSEWHERE) done = true;
         if (options.on) options.on({ t: 'closed', elsewhere: done });
         if (done) return;
-        setTimeout(function () { if (!done) open(); }, delay);
+        retry = setTimeout(function () { if (!done) open(); }, delay);
         delay = Math.min(8000, delay * 2 || 1000);
       };
     }
+    /* A phone that sleeps or loses signal can leave a socket that reads open but carries nothing, and its
+       close event may never come. Back in view or online, a closed socket is replaced at once, and an open
+       one must answer a ping within PONG_WAIT or it is dropped (its handlers detached, so its late close
+       cannot start a second reconnect) and replaced. */
+    function wake() {
+      if (done || (typeof document !== 'undefined' && document.hidden)) return;
+      if (!socket || socket.readyState > 1) { delay = 1000; return open(); }
+      if (socket.readyState !== 1) return;
+      clearTimeout(pong);
+      socket.send('ping');
+      pong = setTimeout(function () {
+        if (done) return;
+        var dead = socket;
+        clearInterval(ping);
+        dead.onclose = dead.onmessage = dead.onopen = null;
+        try { dead.close(); } catch (e) { /* already gone */ }
+        if (options.on) options.on({ t: 'closed', elsewhere: false });
+        delay = 1000;
+        open();
+      }, PONG_WAIT);
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', wake);
+      window.addEventListener('online', wake);
+    }
+    room.wake = wake;
     room.send = function (m) { if (socket.readyState === 1) socket.send(JSON.stringify(m)); };
     room.close = finish;
     open();
