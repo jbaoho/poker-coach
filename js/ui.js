@@ -658,7 +658,7 @@
       var key = el.getAttribute('data-key').split(':'), slot = key[0], face = key[1];
       var hole = /^seat(\d+)\.(\d)$/.exec(slot);
       /* a room turns its seats to put yours first, and someone sitting down shifts the rest along */
-      var seat = hole && t.players[hole[1]].seat, id = seat >= 0 ? 'room' + seat + '.' + hole[2] : slot;
+      var seat = hole ? t.players[hole[1]].seat : -1, id = seat >= 0 ? 'room' + seat + '.' + hole[2] : slot;
       var was = felt[id];
       if (!was) {
         was = felt[id] = { face: face, at: late ? -Infinity : now, flies: first && !late && !!hole };
