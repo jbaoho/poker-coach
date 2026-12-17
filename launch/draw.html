@@ -1,0 +1,12 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Launch picture</title>
+<!-- The loading screen's first frame (the .intro background in styles.css) with nothing on it, sized by the hash, as in draw.html#390x844, and centred so render.sh can crop it out of a larger window. -->
+<style>html { background: #0A0A0B; } body { margin: 0; height: 100vh; display: grid; place-items: center; } #pic { background: radial-gradient(ellipse at 50% 56%, #2A1418 0%, #141416 55%, #0A0A0B 100%); }</style>
+<div id="pic"></div>
+<script>
+  var size = location.hash.slice(1).split('x');
+  var pic = document.getElementById('pic');
+  pic.style.width = size[0] + 'px';
+  pic.style.height = size[1] + 'px';
+</script>
