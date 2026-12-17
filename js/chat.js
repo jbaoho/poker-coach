@@ -184,9 +184,12 @@
     var m = mode();
     if (m === 'sheet' && !open) m = '';
     if (m === 'sheet' || m === 'lobby' || m === 'column') {
+      var shown = box.hidden;
       if (box.hidden || box.className !== m) { box.hidden = false; box.className = m; }
       if (visible()) unread = 0;
       draw();
+      /* a list hidden with display:none loses its scroll position, so a box coming into view shows the newest line */
+      if (shown) { var ul = box.querySelector('.lines'); ul.scrollTop = ul.scrollHeight; }
       var actions = app.querySelector('.actions');
       box.style.setProperty('--above', m === 'sheet' && actions ? actions.offsetHeight + 'px' : '0px');
       lift();
