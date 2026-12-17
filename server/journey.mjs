@@ -406,8 +406,14 @@ step('a 410 from the push service deletes the subscription and no second alert f
   first.room.send({ t: 'start' });
   await until(() => posts.length === 1, 'the alert');
   await until(() => guest.table.you.alerts === false, 'the subscription to be deleted');
-  await until(() => first.table.hand.toAct === 1, 'the guest\'s turn');
-  first.room.send({ t: 'skip', hand: first.table.hand.no, n: first.table.hand.log.length });
+  /* the host plays the guest's turns (checks are free, so the hand runs on) until the hand is over */
+  let played = -1;
+  await until(() => {
+    const h = first.table.hand;
+    if (h.no !== 1 || h.phase !== 'play') return true;
+    if (h.toAct === 1 && h.log.length !== played) { played = h.log.length; first.room.send({ t: 'skip', hand: 1, n: played }); }
+    return false;
+  }, 'the first hand to end', 30000);
   await until(() => first.table.hand.no === 2 && first.table.hand.toAct === 1, 'the guest\'s turn in the next hand', 30000).catch((e) => {
     throw new Error(e.message + ' ' + JSON.stringify([first.table.hand.no, first.table.hand.phase, first.table.hand.toAct, first.table.hand.log.length]));
   });

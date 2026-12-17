@@ -79,5 +79,29 @@ the hand each app checks those against the seals, so folded cards stay sealed. T
 card, a card nobody opens is never checked, and the check trusts that every player was shown the same seals
 and bytes.
 
+## Turn alerts
+
+In a friends' room whose host chose **No clock**, each seated player gets an **Alerts on/off** button in the room
+bar. Turning it on asks the browser for notification permission and subscribes to web push from that tap. When
+the turn reaches a player who is not both connected and looking at the room, the room server sends one
+notification ("Your turn in room CODE", the last move and the pot; never cards), at most one per turn. A player who
+goes away during their own turn gets one reminder a minute later. Tapping it opens the app at that seat
+(`#room=CODE`; this browser remembers the room it last sat in, and Leave room forgets it). Rooms with a turn clock
+are unchanged and show no button.
+
+- **Where it works.** Android Chrome, and Chrome, Edge, Firefox and Safari on a Mac or PC (while the browser runs).
+  On an iPhone or iPad only the Home Screen app (iOS 16.4 or later) can; in a Safari tab the button explains how to
+  add it. A page opened from a file has no service worker, so there is no button.
+- **No clock means waiting.** The room no longer checks or folds an away player after 5 seconds; it waits, and the
+  host's waiting line offers **Play their turn** (a check when free, otherwise a fold). An empty no-clock room stays
+  open 24 hours; rooms with a clock still close after 30 minutes.
+- **Turning off.** Tap the button again, or switch notifications off for the site in the browser's settings.
+- **The server.** `server/push.js` encrypts each alert (aes128gcm, RFC 8291) and signs it with VAPID (RFC 8292)
+  using Web Crypto only; nothing is installed. The signing key is made the first time it is needed and kept in its
+  own Durable Object (`Keys`, migration `v2`); nobody sets or rotates a secret. Only push-service hosts are accepted
+  as endpoints, and a 404 or 410 answer deletes the subscription. Endpoints live only in the room's storage.
+- **Service worker.** `sw.js` shows every push as a notification tagged by room (a push that shows nothing makes
+  Safari withdraw permission), sets the app badge, and a tap focuses the open app or opens it at the room.
+
 `node server/offline.mjs` checks the offline file list and the reconnect after sleep without a browser.
 `node server/journey.mjs` checks rooms end to end in Cloudflare's local runtime.
