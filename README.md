@@ -24,7 +24,7 @@ Mac), and uses ImageMagick to make the launch pictures smaller when it is instal
 Over https or localhost (never from a file), `js/settings.js` registers `sw.js`, which saves a whole copy of
 the 18 files `index.html` loads: `index.html`, `styles.css`, the font and the 15 scripts. Solo play, lessons
 and Settings then work offline after one visit; Settings ends with "Saved for offline on <date>" or "Not saved
-for offline". The worker answers only same-origin GETs for those files. `tests.html` and its scripts,
+for offline". The worker answers only same-origin GETs for those files, and only to the app's own page. `tests.html` and its scripts,
 `server/`, the icons, the launch pictures, other sites and the room WebSocket always go to the network.
 
 When the app opens, and when it comes back after 10 minutes or more hidden, it fetches the 18 files again
@@ -60,7 +60,7 @@ workers, Unregister; in Safari on iPhone, Settings, Safari, Advanced, Website Da
 **Play with friends** on Home: design a chibi character, then host a room or join one by its six-character
 code or `#room=` link, with 2 to 10 seats. The host chooses the seats, turn clock, whether the coach gives
 hints and whether bots fill empty seats. Where hints are on, each player can hide the coach for themselves;
-this browser remembers it. Only a room uses the network: it connects to a small server in
+this browser remembers it. Apart from the update check above, only a room uses the network: it connects to a small server in
 `server/`, a Cloudflare Worker with one Durable Object per room, which deploys from `main`. The screens are
 in `js/friends.js`, the dealer and connection in `js/room.js`.
 

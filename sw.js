@@ -4,8 +4,7 @@
    To retire this worker, see "Turning the offline copy off" in README.md. */
 'use strict';
 
-/* Keep in step with the script tags in index.html; tests.html's "offline copy lists what index.html loads"
-   check fails when they differ. */
+/* Keep in step with what index.html loads; `node server/offline.mjs` fails when they differ. */
 var FILES = ['index.html', 'styles.css', 'fonts/big-shoulders-display.woff2'].concat([
   'cards', 'evaluator', 'equity', 'settings', 'engine', 'bots', 'deal', 'chibi', 'room', 'coach',
   'lessons', 'lessons-advanced', 'ui', 'friends', 'intro'
@@ -121,17 +120,31 @@ function promote() {
   });
 }
 
+/* Only a page the worker served as index.html runs from the copy. tests.html loads some of the same
+   scripts and must get them from the network, so it is judged by the page asking, not by the path. */
+function fromApp(event) {
+  if (pages.has(event.clientId)) return Promise.resolve(true);
+  return self.clients.get(event.clientId).then(function (client) {
+    if (!client) return false;
+    var path = new URL(client.url).pathname;
+    return path === ROOT || path === ROOT + 'index.html';
+  });
+}
+
 self.addEventListener('fetch', function (event) {
   var req = event.request;
   if (req.method !== 'GET') return;
   var file = fileFor(new URL(req.url));
   if (!file) return;
   var navigation = req.mode === 'navigate';
-  event.respondWith((navigation ? promote() : meta()).then(function (m) {
-    var name = navigation ? m.current : (pages.get(event.clientId) || m.current);
-    if (!name) return fetch(req);
-    if (navigation && event.resultingClientId) pages.set(event.resultingClientId, name);
-    return caches.open(name).then(function (c) { return c.match(urlOf(file)); }).then(function (r) { return r || fetch(req); });
+  event.respondWith((navigation ? Promise.resolve(true) : fromApp(event)).then(function (app) {
+    if (!app) return fetch(req);
+    return (navigation ? promote() : meta()).then(function (m) {
+      var name = navigation ? m.current : (pages.get(event.clientId) || m.current);
+      if (!name) return fetch(req);
+      if (navigation && event.resultingClientId) pages.set(event.resultingClientId, name);
+      return caches.open(name).then(function (c) { return c.match(urlOf(file)); }).then(function (r) { return r || fetch(req); });
+    });
   }));
 });
 
@@ -141,6 +154,6 @@ self.addEventListener('message', function (event) {
   if (event.data === 'status') {
     event.waitUntil(meta().then(function (m) { port.postMessage({ ready: !!m.next, savedAt: m.savedAt || null, saved: !!m.current }); }));
   } else if (event.data === 'check') {
-    event.waitUntil(check().then(function (r) { return meta().then(function (m) { r.savedAt = m.savedAt || null; r.saved = !!m.current; port.postMessage(r); }); }));
+    event.waitUntil(check().then(function (r) { return meta().then(function (m) { r.ready = !!m.next; r.savedAt = m.savedAt || null; r.saved = !!m.current; port.postMessage(r); }); }));
   }
 });

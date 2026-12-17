@@ -93,6 +93,7 @@
   /* The offline copy kept by sw.js. Only where a worker may run (https or localhost); from a file nothing
      here does anything, and rooms are not held back. */
   var copy = (function () {
+    var ANSWER_WAIT = 8000; /* ms a check may take, the 18-file download included */
     var HIDDEN_MIN = 10 * 60 * 1000; /* back from this long hidden, look for a newer copy */
     var OFFLINE = 'Rooms need an internet connection. Solo play and lessons work offline.';
     var listeners = [];
@@ -103,19 +104,21 @@
     function changed() { listeners.forEach(function (fn) { fn(); }); }
     c.onChange = function (fn) { listeners.push(fn); };
 
+    /* a worker that never answers (stopped, replaced, or failing) is a failed check, so nothing waits on it */
     function ask(word) {
       return new Promise(function (resolve) {
         var worker = navigator.serviceWorker.controller;
         if (!worker) return resolve(null);
         var channel = new MessageChannel();
-        channel.port1.onmessage = function (ev) { resolve(ev.data); };
+        var timer = setTimeout(function () { resolve({ state: 'failed' }); }, ANSWER_WAIT);
+        channel.port1.onmessage = function (ev) { clearTimeout(timer); resolve(ev.data); };
         worker.postMessage(word, [channel.port2]);
       });
     }
     function take(r) {
       if (!r) return r;
       var before = [c.ready, c.savedAt, c.saved].join();
-      c.ready = !!r.ready; c.savedAt = r.savedAt || null; c.saved = !!r.saved;
+      if ('ready' in r) { c.ready = !!r.ready; c.savedAt = r.savedAt || null; c.saved = !!r.saved; }
       if ([c.ready, c.savedAt, c.saved].join() !== before) changed();
       return r;
     }
@@ -124,12 +127,13 @@
       if (!c.supported || !navigator.onLine) return Promise.resolve(navigator.onLine === false && c.supported ? { state: 'offline' } : null);
       return ask('check').then(take);
     };
-    /* Before a room connects: resolves 'reload' (a newer copy is waiting), 'offline' or 'go'. */
+    /* Before a room connects: resolves 'reload' (a newer copy is waiting), 'offline' (no connection or a
+       check that did not finish) or 'go'. */
     c.fresh = function () {
       if (!c.supported || !navigator.serviceWorker.controller) return Promise.resolve('go');
       return c.check().then(function (r) {
-        if (r && r.state === 'offline') return 'offline';
-        return r && r.ready ? 'reload' : 'go';
+        if (c.ready) return 'reload';
+        return r && (r.state === 'offline' || r.state === 'failed') ? 'offline' : 'go';
       });
     };
     c.when = function (d) {
