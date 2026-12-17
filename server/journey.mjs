@@ -9,12 +9,15 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createServer } from 'node:http';
 import vm from 'node:vm';
+import { b64u, encrypt, join as concat, unb64u } from './push.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const port = Number(process.env.PORT) || 8787;
 const server = `ws://127.0.0.1:${port}`;
 const CLOSE_AFTER_MS = 4000;
+const pushPort = port + 100;
 
 const page = { crypto, WebSocket, setTimeout, clearTimeout, setInterval, clearInterval };
 page.window = page;
@@ -32,7 +35,7 @@ async function startServer() {
   if (await fetch(`http://127.0.0.1:${port}/`).catch(() => null)) throw new Error(`port ${port} is in use: another server is running`);
   const [program, ...args] = process.env.WRANGLER ? [process.env.WRANGLER] : ['npx', '--yes', 'wrangler@4.173.1'];
   worker = spawn(program, [...args, 'dev', '--ip', '127.0.0.1', '--port', String(port), '--persist-to', stored,
-    '--var', `CLOSE_AFTER_MS:${CLOSE_AFTER_MS}`], { cwd: here, detached: true, env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });
+    '--var', `CLOSE_AFTER_MS:${CLOSE_AFTER_MS}`, '--var', `PUSH_HOSTS:127.0.0.1:${pushPort}`], { cwd: here, detached: true, env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });
   worker.stdout.on('data', (d) => { serverLog += d; });
   worker.stderr.on('data', (d) => { serverLog += d; });
   await until(async () => (await fetch(`http://127.0.0.1:${port}/`).catch(() => null))?.status === 404, 'the server to listen', 60000);
@@ -65,6 +68,60 @@ function same(actual, expected, what) {
   if (JSON.stringify(actual) !== JSON.stringify(expected)) {
     throw new Error(`${what}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
   }
+}
+
+/* A stand-in push service on this machine: it records each POST and answers 410 for paths ending in /gone. */
+const posts = [];
+const pushService = createServer((request, response) => {
+  const chunks = [];
+  request.on('data', (c) => chunks.push(c));
+  request.on('end', () => {
+    posts.push({ path: request.url, headers: request.headers, body: new Uint8Array(Buffer.concat(chunks)) });
+    response.statusCode = request.url.endsWith('/gone') ? 410 : 201;
+    response.end();
+  });
+});
+const text = new TextDecoder();
+const subtle = crypto.subtle;
+const ecdh = { name: 'ECDH', namedCurve: 'P-256' };
+
+/* A browser's end of a push subscription: its own key pair and auth secret, and the endpoint it was given. */
+async function subscription(path) {
+  const pair = await subtle.generateKey(ecdh, true, ['deriveBits']);
+  const auth = crypto.getRandomValues(new Uint8Array(16));
+  const pub = new Uint8Array(await subtle.exportKey('raw', pair.publicKey));
+  return { pair, auth, pub, endpoint: `http://127.0.0.1:${pushPort}${path}`, send: { endpoint: `http://127.0.0.1:${pushPort}${path}`, p256dh: b64u(pub), auth: b64u(auth) } };
+}
+async function hkdf(salt, ikm, info, bytes) {
+  const key = await subtle.importKey('raw', ikm, 'HKDF', false, ['deriveBits']);
+  return new Uint8Array(await subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt, info }, key, bytes * 8));
+}
+/* What a browser does with a push body (RFC 8291 section 3.4): the message, or a throw when it does not open. */
+async function decrypt(body, sub) {
+  const salt = body.slice(0, 16), idLength = body[20], asPublic = body.slice(21, 21 + idLength), sealed = body.slice(21 + idLength);
+  const theirs = await subtle.importKey('raw', asPublic, ecdh, false, []);
+  const shared = new Uint8Array(await subtle.deriveBits({ name: 'ECDH', public: theirs }, sub.pair.privateKey, 256));
+  const te = new TextEncoder();
+  const ikm = await hkdf(sub.auth, shared, concat(te.encode('WebPush: info\0'), sub.pub, asPublic), 32);
+  const key = await subtle.importKey('raw', await hkdf(salt, ikm, te.encode('Content-Encoding: aes128gcm\0'), 16), 'AES-GCM', false, ['decrypt']);
+  const plain = new Uint8Array(await subtle.decrypt({ name: 'AES-GCM', iv: await hkdf(salt, ikm, te.encode('Content-Encoding: nonce\0'), 12) }, key, sealed));
+  let end = plain.length;
+  while (plain[end - 1] === 0) end--;
+  if (plain[end - 1] !== 2) throw new Error('the last record is not marked as the last');
+  return JSON.parse(text.decode(plain.slice(0, end - 1)));
+}
+/* The VAPID header's token, verified with the key the room told the page about. */
+async function checkVapid(post, publicKey, origin) {
+  const [, token, key] = /^vapid t=([^,]+), k=(.+)$/.exec(post.headers.authorization) || [];
+  same(key, publicKey, 'the key named beside the token');
+  const [head, claims, signature] = token.split('.');
+  const verifying = await subtle.importKey('raw', unb64u(publicKey), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
+  const valid = await subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, verifying, unb64u(signature), new TextEncoder().encode(head + '.' + claims));
+  same(valid, true, 'the token verifies with the room\'s public key');
+  const c = JSON.parse(text.decode(unb64u(claims)));
+  same([JSON.parse(text.decode(unb64u(head))), c.aud, c.sub], [{ typ: 'JWT', alg: 'ES256' }, origin, 'https://jbaoho.github.io/poker-coach/'], 'token header, audience and sender');
+  const left = c.exp - Date.now() / 1000;
+  if (left < 11 * 3600 || left > 12 * 3600 + 60) throw new Error('the token expires in ' + left + ' s, not about 12 hours');
 }
 
 const everyone = [];
@@ -193,8 +250,8 @@ step('the host\'s hints, clock and bot choices reach whoever joins', async () =>
   return 'guests saw ' + JSON.stringify(out) + '; alone without bots refused; with bots a hand completed';
 });
 
-step('a dropped player is folded, then returns to the same seat and cards', async () => {
-  const first = await host({ clock: 0 });
+step('with a clock, a dropped player is folded, then returns to the same seat and cards', async () => {
+  const first = await host({ clock: 30 });
   const players = [first, await friend(first), await friend(first)];
   first.room.send({ t: 'start' });
   await until(() => players.every((p) => cardsFor(p, 1).length), 'the deal');
@@ -246,7 +303,7 @@ step('the hand survives an idle spell and a server restart', async () => {
   const players = [first, await friend(first)];
   first.room.send({ t: 'start' });
   await until(() => players.every((p) => cardsFor(p, 1).length), 'the deal');
-  const dealt = players.map((p) => cardsFor(p, 1)[0]), fingerprint = first.table.hand.fingerprint;
+  const dealt = players.map((p) => cardsFor(p, 1)[0]), fingerprint = first.table.hand.fingerprint, signingKey = first.table.push.key;
   await pause(15000); /* past the runtime's 10 seconds before an idle object may be evicted */
   const actor = () => players.find((p) => p.table.you.seat === p.table.hand.toAct);
   actor().play = call;
@@ -260,22 +317,140 @@ step('the hand survives an idle spell and a server restart', async () => {
   players.forEach((p) => { p.play = call; p.maybeMove(); });
   await until(() => players.every((p) => over(p, 1) && checks(p).length), 'the hand to finish', 30000);
   same(players.map((p) => checks(p).pop().text), ['Deck check: matches', 'Deck check: matches'], 'deck checks');
+  same([typeof signingKey, first.table.push.key], ['string', signingKey], 'the alerts\' signing key after the restart');
   players.forEach((p) => p.room.close());
-  return 'same cards, fingerprint and move log after 15 s idle and a restart; the hand finished and checked';
+  return 'same cards, fingerprint, signing key and move log after 15 s idle and a restart; the hand finished and checked';
 });
 
-step('an empty room is closed and keeps nothing', async () => {
-  const first = await host({});
-  const code = first.code;
-  first.room.close();
+step('an empty room, with or without a clock, is closed and keeps nothing', async () => {
+  const codes = [];
+  for (const choice of [{}, { clock: 0 }]) {
+    const first = await host(choice);
+    codes.push(first.code);
+    first.room.close();
+  }
   await pause(CLOSE_AFTER_MS + 2000);
-  const late = await friend({ code });
-  same(errors(late), ['no-room'], 'joining the closed room');
-  return `code ${code} answered "no room" after the ${CLOSE_AFTER_MS / 1000} s close delay`;
+  for (const code of codes) same(errors(await friend({ code })), ['no-room'], 'joining the closed room ' + code);
+  return `codes ${codes.join(' and ')} answered "no room" after the ${CLOSE_AFTER_MS / 1000} s close delay (24 hours and 30 minutes without the test variable)`;
+});
+
+step('push encryption reproduces the worked example in RFC 8291', async () => {
+  /* typed from RFC 8291, Appendix A */
+  const message = await encrypt(unb64u('V2hlbiBJIGdyb3cgdXAsIEkgd2FudCB0byBiZSBhIHdhdGVybWVsb24'), {
+    p256dh: 'BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4', auth: 'BTBZMqHH6r4Tts7J_aSIgg'
+  }, {
+    asPublic: unb64u('BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8'),
+    asPrivate: unb64u('yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw'), salt: unb64u('DGv6ra1nlYgDCS1FRnbzlw')
+  });
+  /* the RFC prints the header and the ciphertext separately; 86 header bytes do not end on a base64 boundary */
+  const expected = concat(unb64u('DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8'),
+    unb64u('8pfeW0KbunFT06SuDKoJH9Ql87S1QUrdirN6GcG7sFz1y1sqLgVi1VhjVkHsUoEsbI_0LpXMuGvnzQ'));
+  same(b64u(message), b64u(expected), 'the whole message');
+  return `${message.length} bytes, identical to the RFC's`;
+});
+
+step('a no-clock room waits for an away player and sends one alert that opens with the subscription\'s key', async () => {
+  const first = await host({ clock: 0 });
+  const guest = await friend(first);
+  const sub = await subscription('/ok');
+  posts.length = 0;
+  guest.room.send({ t: 'alerts', sub: sub.send });
+  await until(() => guest.table.you.alerts, 'the subscription to be kept');
+  const told = JSON.stringify(guest.got) + JSON.stringify(first.got);
+  if (told.includes(sub.endpoint) || told.includes(sub.send.auth)) throw new Error('a subscription was sent back to a page');
+  guest.room.send({ t: 'looking', looking: false });
+  first.play = call;
+  first.room.send({ t: 'start' });
+  await until(() => posts.length >= 1, 'the alert', 20000);
+  const [post] = posts;
+  const code = first.code;
+  same([post.headers['content-encoding'], post.headers.urgency, post.headers.topic, post.headers.ttl], ['aes128gcm', 'high', code, String(CLOSE_AFTER_MS / 1000)], 'headers');
+  const message = await decrypt(post.body, sub);
+  same([message.title, message.code], ['Your turn in room ' + code, code], 'title and room');
+  if (!/^(New hand · you're (first to act|in the (big|small) blind)|\w+ (called|checked|bet \$[\d,.]+|raised to \$[\d,.]+) · pot \$[\d,.]+)$/.test(message.body)) throw new Error('unexpected text: ' + message.body);
+  if (JSON.stringify(message).match(/\b[2-9TJQKA][shdc]\b/)) throw new Error('the alert names a card');
+  await checkVapid(post, first.table.push.key, `http://127.0.0.1:${pushPort}`);
+  const hand = first.table.hand, moves = hand.log.length;
+  for (let n = 0; n < 3; n++) guest.room.send({ t: 'looking', looking: false });
+  guest.room.send({ t: 'skip', hand: hand.no, n: moves });
+  await pause(6500); /* longer than the 5 seconds a clock room waits */
+  same([posts.length, first.table.hand.log.length, errors(guest), first.table.seats[1].alerted, first.table.seats[1].away], [1, moves, ['not-host'], true, true], 'one alert, nobody played their turn, the guest\'s skip refused');
+  first.room.send({ t: 'skip', hand: hand.no, n: moves });
+  await until(() => first.table.hand.log.length === moves + 1, 'the host to play their turn');
+  same(first.table.hand.log[moves].seat, 1, 'the move was the guest\'s');
+  return `one alert (${message.body}); the table waited 6.5 s; the host's skip moved ${first.table.hand.log[moves].type} for the guest; a guest's skip was refused`;
+});
+
+step('a player who is connected and looking gets no alert', async () => {
+  const first = await host({ clock: 0 });
+  const guest = await friend(first);
+  posts.length = 0;
+  guest.room.send({ t: 'alerts', sub: (await subscription('/ok')).send });
+  await until(() => guest.table.you.alerts, 'the subscription to be kept');
+  first.play = guest.play = call;
+  first.room.send({ t: 'start' });
+  await until(() => over(first, 1), 'the hand');
+  await pause(1500);
+  same(posts.length, 0, 'alerts for a player who was looking');
+  return 'a whole hand with the guest connected and looking: no POST';
+});
+
+step('a 410 from the push service deletes the subscription and no second alert follows', async () => {
+  const first = await host({ clock: 0 });
+  const guest = await friend(first);
+  posts.length = 0;
+  guest.room.send({ t: 'alerts', sub: (await subscription('/gone')).send });
+  await until(() => guest.table.you.alerts, 'the subscription to be kept');
+  guest.room.send({ t: 'looking', looking: false });
+  first.play = call;
+  first.room.send({ t: 'start' });
+  await until(() => posts.length === 1, 'the alert');
+  await until(() => guest.table.you.alerts === false, 'the subscription to be deleted');
+  await until(() => first.table.hand.toAct === 1, 'the guest\'s turn');
+  first.room.send({ t: 'skip', hand: first.table.hand.no, n: first.table.hand.log.length });
+  await until(() => first.table.hand.no === 2 && first.table.hand.toAct === 1, 'the guest\'s turn in the next hand', 30000).catch((e) => {
+    throw new Error(e.message + ' ' + JSON.stringify([first.table.hand.no, first.table.hand.phase, first.table.hand.toAct, first.table.hand.log.length]));
+  });
+  await pause(1500);
+  same(posts.length, 1, 'POSTs to the gone endpoint');
+  return 'one POST answered 410; the guest\'s switch showed off; the next turn sent nothing';
+});
+
+step('an endpoint on a host that is not a push service is refused', async () => {
+  const first = await host({ clock: 0 });
+  const guest = await friend(first);
+  posts.length = 0;
+  guest.room.send({ t: 'alerts', sub: { ...(await subscription('/ok')).send, endpoint: 'https://evil.example/ok' } });
+  await until(() => errors(guest).length, 'the refusal');
+  same([errors(guest), guest.table.you.alerts, posts.length], [['bad-alerts'], false, 0], 'refusal');
+  const timed = await host({ clock: 30 });
+  timed.room.send({ t: 'alerts', sub: (await subscription('/ok')).send });
+  await until(() => errors(timed).length, 'the refusal in a room with a clock');
+  same(errors(timed), ['no-alerts'], 'alerts in a room with a clock');
+  return 'unlisted host refused; alerts refused in a clock room';
+});
+
+step('with no clock, a dropped player is not folded and returns to the same seat and cards', async () => {
+  const first = await host({ clock: 0 });
+  const players = [first, await friend(first), await friend(first)];
+  first.room.send({ t: 'start' });
+  await until(() => players.every((p) => cardsFor(p, 1).length), 'the deal');
+  const away = players.find((p) => p.table.you.seat === first.table.hand.toAct);
+  const seat = away.table.you.seat, mine = cardsFor(away, 1)[0], watcher = players.find((p) => p !== away);
+  away.room.close();
+  await pause(8000); /* a clock room folds them after 5 */
+  same([watcher.table.hand.log.length, watcher.table.seats[seat].online], [0, false], 'moves made for them');
+  away.got = [];
+  away.table = null;
+  away.open();
+  await until(() => cardsFor(away, 1).length, 'the cards again');
+  same([away.table.you.seat, cardsFor(away, 1)[0]], [seat, mine], 'seat and cards');
+  return 'nothing played for 8 s after the drop; same seat and cards on return';
 });
 
 let failed = 0;
 try {
+  await new Promise((done) => pushService.listen(pushPort, '127.0.0.1', done));
   await startServer();
   for (const s of steps) {
     try { console.log('PASS', s.name, '—', await s.fn()); }
@@ -284,6 +459,7 @@ try {
   }
 } finally {
   await stopServer();
+  pushService.close();
   rmSync(stored, { recursive: true, force: true });
 }
 if (failed) console.log(serverLog.slice(-4000));

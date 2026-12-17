@@ -7,10 +7,15 @@ import '../js/bots.js';
 import '../js/deal.js';
 import '../js/chibi.js';
 import '../js/room.js';
+import { makeSigningKey, vapidToken, send } from './push.js';
 
 const PC = globalThis.PC;
 const MOST_CONNECTIONS = 30;
 const LONGEST_MESSAGE = 2048;
+/* the public page named in every alert's VAPID token, so a push service can tell whom to contact */
+const SENDER = 'https://jbaoho.github.io/poker-coach/';
+const TOKEN_LIFE = 12 * 60 * 60; /* s */
+const TOKEN_REUSE_UNTIL = 60 * 60; /* s before it runs out; Apple asks for no more than one new token an hour */
 
 export default {
   fetch(request, env) {
@@ -28,10 +33,17 @@ export class Room {
     this.ctx = ctx;
     this.env = env;
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
-    ctx.blockConcurrencyWhile(async () => { this.state = (await ctx.storage.get('room')) || null; });
+    this.outbox = [];
+    ctx.blockConcurrencyWhile(async () => {
+      this.state = (await ctx.storage.get('room')) || null;
+      this.code = (await ctx.storage.get('code')) || '';
+      this.keys = await (await env.KEYS.get(env.KEYS.idFromName('signing')).fetch('https://keys/')).json();
+    });
   }
 
-  fetch() {
+  async fetch(request) {
+    const code = new URL(request.url).pathname.split('/').pop();
+    if (code !== this.code) { this.code = code; await this.ctx.storage.put('code', code); }
     if (this.ctx.getWebSockets().length >= MOST_CONNECTIONS) return new Response('Too many connections', { status: 503 });
     const pair = new WebSocketPair();
     this.ctx.acceptWebSocket(pair[1]);
@@ -49,6 +61,9 @@ export class Room {
       now: () => Date.now(),
       random: Math.random,
       closeAfter: Number(this.env.CLOSE_AFTER_MS) || 0,
+      vapid: this.keys.publicKey,
+      pushHosts: String(this.env.PUSH_HOSTS || '').split(',').filter(Boolean),
+      alert: (id, alert) => this.outbox.push(Object.assign({ id }, alert)),
       reply: (conn, message) => send(conn.ws, message),
       send: (id, message) => {
         for (const ws of this.ctx.getWebSockets()) if (this.playerOf(ws) === id) send(ws, message);
@@ -83,6 +98,37 @@ export class Room {
     const dealer = this.dealer();
     dealer.receive({ ws, id: this.playerOf(ws) }, message);
     await this.save(dealer);
+    await this.deliver();
+  }
+
+  /* One request per alert. A push service that no longer knows the subscription (404 or 410) loses it;
+     any other failure is logged once and not retried. */
+  async deliver() {
+    const alerts = this.outbox.splice(0);
+    for (const alert of alerts) {
+      try {
+        const { sub } = alert;
+        const audience = new URL(sub.endpoint).origin;
+        const status = await send(sub, { title: 'Your turn in room ' + this.code, body: alert.body, code: this.code }, {
+          token: await this.token(audience), publicKey: this.keys.publicKey, ttl: alert.ttl, topic: this.code
+        });
+        if (status === 404 || status === 410) {
+          const dealer = this.dealer();
+          if (dealer.state) { dealer.forgetPush(alert.id, sub.endpoint); await this.save(dealer); }
+        } else if (status < 200 || status > 299) console.log('push service answered', status, 'for', audience);
+      } catch (e) { console.log('alert not sent:', e && e.message); }
+    }
+  }
+
+  /* One token per push service, kept in the room's storage and reused until an hour before it expires. */
+  async token(audience) {
+    const now = Math.floor(Date.now() / 1000);
+    const kept = await this.ctx.storage.get('token:' + audience);
+    if (kept && kept.expires - TOKEN_REUSE_UNTIL > now) return kept.token;
+    const expires = now + TOKEN_LIFE;
+    const token = await vapidToken(this.keys.jwk, audience, SENDER, expires);
+    await this.ctx.storage.put('token:' + audience, { token, expires });
+    return token;
   }
 
   async webSocketClose(ws, code) {
@@ -99,6 +145,7 @@ export class Room {
     const dealer = this.dealer();
     dealer.disconnect(id);
     await this.save(dealer);
+    await this.deliver();
   }
 
   async alarm() {
@@ -110,5 +157,19 @@ export class Room {
       return;
     }
     await this.save(dealer);
+    await this.deliver();
   }
+}
+
+/* The signing key for alerts, made the first time any room needs it and kept here for good. It has no
+   route from outside: rooms reach it through the KEYS binding only. */
+export class Keys {
+  constructor(ctx) {
+    ctx.blockConcurrencyWhile(async () => {
+      this.key = await ctx.storage.get('key');
+      if (!this.key) { this.key = await makeSigningKey(); await ctx.storage.put('key', this.key); }
+    });
+  }
+
+  fetch() { return Response.json(this.key); }
 }

@@ -1,6 +1,12 @@
 /* Friends' rooms. Dealer runs a room on the server; Client is a player's end of the connection.
-   App to dealer: hello, sit, start, act, bytes, show, rebuy, remove, leave.
+   App to dealer: hello, sit, start, act, bytes, show, rebuy, remove, leave, and, for turn alerts:
+     alerts   {sub: {endpoint, p256dh, auth}} turns this person's alerts on, {sub: null} turns them off;
+              refused in a room with a clock. The subscription stays on the server and is never sent back.
+     looking  {looking: bool} whether the page is in view; sent on every connection and visibilitychange.
+     skip     {hand, n}, host only, no-clock rooms: plays an away player's turn (check when free, else fold).
    Dealer to app: table (public state), cards (your two only, with what opens them), error.
+   A no-clock room never plays an away person's turn by itself; the dealer asks io.alert for at most one
+   push per person per turn instead.
    The client emits check once a hand is over and it has matched every card it saw to its seal. */
 (function (PC) {
   'use strict';
@@ -14,6 +20,9 @@
   var BYTES_WAIT = 5000;  /* the longest a deal waits for a connected player's random bytes */
   var NEXT_HAND = 8000;   /* the review between two hands */
   var CLOSE_AFTER = 30 * 60 * 1000;
+  var NO_CLOCK_CLOSE_AFTER = 24 * 60 * 60 * 1000; /* a slow game with no clock may run across a day */
+  var REMIND_AFTER = 60 * 1000; /* away during your own turn: the alert goes out this long after */
+  var CONNECT_WAIT = 5000; /* ms a new socket may stay connecting after the page comes back */
   var PONG_WAIT = 3000; /* ms a ping may go unanswered before the socket is called dead */
   var ELSEWHERE = 4000;   /* the WebSocket close code for a seat opened on another connection */
 
@@ -62,8 +71,33 @@
     'not-host': 'Only the host can do that.',
     'need-two': 'At least two players with chips are needed to start.',
     'bad-action': 'That move is not allowed now.',
-    'removed': 'The host removed you from the table.'
+    'removed': 'The host removed you from the table.',
+    'no-alerts': 'Turn alerts are only for rooms with no clock.',
+    'bad-alerts': 'That alert subscription cannot be used.'
   };
+
+  /* Where a push may be posted: a page cannot make the server post anywhere else. extra is a list of
+     host:port stand-ins (for tests), the only hosts that may be plain http. */
+  function pushUrl(endpoint, extra) {
+    var url;
+    try { url = new URL(endpoint); } catch (e) { return null; }
+    if (endpoint.length > 1000 || url.username || url.password) return null;
+    if ((extra || []).indexOf(url.host) >= 0) return url;
+    var h = url.hostname;
+    var known = h === 'fcm.googleapis.com' || /\.push\.apple\.com$/.test(h) || h === 'web.push.apple.com' ||
+      /\.push\.services\.mozilla\.com$/.test(h) || /\.notify\.windows\.com$/.test(h);
+    return url.protocol === 'https:' && !url.port && known ? url : null;
+  }
+  /* A subscription as a browser gives it, or null. p256dh is 65 bytes and auth 16, in base64url. */
+  function cleanSub(sub, extra) {
+    if (!sub || typeof sub !== 'object' || typeof sub.endpoint !== 'string' || !pushUrl(sub.endpoint, extra)) return null;
+    if (!/^[A-Za-z0-9_-]{87}$/.test(sub.p256dh) || !/^[A-Za-z0-9_-]{22}$/.test(sub.auth)) return null;
+    return { endpoint: sub.endpoint, p256dh: sub.p256dh, auth: sub.auth };
+  }
+  function amount(cents) {
+    var text = (Math.abs(cents) / 100).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    return (cents < 0 ? '-$' : '$') + text;
+  }
 
   /* state: null for a room nobody has made, or what an earlier Dealer left in .state; it is plain
      data, so a server can store it between messages.
@@ -93,7 +127,10 @@
     if (m.t === 'hello') return this.hello(conn, m);
     var id = conn.id;
     if (!id || !this.state || !this.state.people[id]) return;
-    var act = { sit: this.sit, start: this.start, act: this.act, bytes: this.bytes, show: this.show, rebuy: this.rebuy, remove: this.remove, leave: this.leave };
+    var act = {
+      sit: this.sit, start: this.start, act: this.act, bytes: this.bytes, show: this.show, rebuy: this.rebuy, remove: this.remove, leave: this.leave,
+      alerts: this.alerts, looking: this.looking, skip: this.skip
+    };
     if (Object.prototype.hasOwnProperty.call(act, m.t)) act[m.t].call(this, id, m);
   };
 
@@ -114,7 +151,9 @@
     }
     var known = !!s.people[m.id];
     if (!known && this.roomFor() < 0) return refuse('room-full');
-    s.people[m.id] = { name: cleanName(m.name), character: PC.chibi.clean(m.character), online: true, offlineAt: null };
+    var before = s.people[m.id] || {};
+    /* alerts stay on across a reconnect; the page says right after hello whether it is in view */
+    s.people[m.id] = { name: cleanName(m.name), character: PC.chibi.clean(m.character), online: true, offlineAt: null, looking: true, awayAt: null, push: before.push, alertedFor: before.alertedFor };
     s.closeAt = null;
     var seat = this.seatOf(m.id);
     if (seat >= 0) { s.seats[seat].name = s.people[m.id].name; s.seats[seat].character = s.people[m.id].character; }
@@ -296,6 +335,7 @@
   Dealer.prototype.turn = function (table) {
     if (table.over) return this.finish(table);
     var h = this.state.hand, clock = this.state.settings.clock;
+    h.turnAt = this.io.now();
     h.actAt = this.io.now() + BOT_PAUSE;
     h.clockAt = clock ? this.io.now() + clock * 1000 : null;
   };
@@ -307,6 +347,8 @@
     if (seat.bot || seat.leaving === 'left') return h.actAt;
     var person = s.people[seat.id];
     if (person && person.online) return h.clockAt;
+    /* no clock: nothing is played for someone who is away; the host may play their turn (skip) */
+    if (!s.settings.clock) return null;
     var away = Math.max(h.actAt, (person ? person.offlineAt : 0) + GRACE);
     return h.clockAt ? Math.min(away, h.clockAt) : away;
   };
@@ -394,10 +436,11 @@
     if (!s || !s.people[id] || !s.people[id].online) return;
     s.people[id].online = false;
     s.people[id].offlineAt = this.io.now();
+    this.track(id);
     /* someone who never took a seat leaves nothing behind */
     if (this.seatOf(id) < 0 && id !== s.hostId && !s.seats.some(function (x) { return x && x.pending === id; })) delete s.people[id];
     if (!Object.keys(s.people).some(function (p) { return s.people[p].online; })) {
-      s.closeAt = this.io.now() + (this.io.closeAfter || CLOSE_AFTER);
+      s.closeAt = this.io.now() + this.closeDelay();
       s.next = null;
     }
     this.publish();
@@ -408,6 +451,8 @@
     var s = this.state;
     if (!s) return null;
     var times = [s.closeAt, s.next];
+    var owed = this.owed();
+    if (owed) times.push(owed.at);
     if (s.hand && s.hand.phase === 'shuffle') times.push(s.hand.due);
     if (s.hand && s.hand.phase === 'play') times.push(this.moveAt());
     times = times.filter(function (t) { return t !== null; });
@@ -428,7 +473,101 @@
         this.move(table, seat.bot ? PC.bots.decide(table, this.io.random) : { type: table.legal().canCheck ? 'check' : 'fold' });
       }
     } else if (s.next !== null && s.next <= now) this.shuffle();
+    this.alert();
     return '';
+  };
+
+  /* ---------- turn alerts (rooms with no clock) ---------- */
+
+  Dealer.prototype.closeDelay = function () {
+    return this.io.closeAfter || (this.state.settings.clock ? CLOSE_AFTER : NO_CLOCK_CLOSE_AFTER);
+  };
+
+  /* A person is away when they have no connection or their page is not in view. */
+  Dealer.prototype.track = function (id) {
+    var p = this.state.people[id];
+    if (!p) return;
+    var away = !p.online || p.looking === false;
+    if (!away) p.awayAt = null;
+    else if (p.awayAt === null || p.awayAt === undefined) p.awayAt = this.io.now();
+  };
+
+  Dealer.prototype.alerts = function (id, m) {
+    var s = this.state, p = s.people[id];
+    if (s.settings.clock) return this.fail(id, 'no-alerts');
+    if (this.seatOf(id) < 0) return;
+    if (m.sub === null) delete p.push;
+    else {
+      var sub = cleanSub(m.sub, this.io.pushHosts);
+      if (!sub) return this.fail(id, 'bad-alerts');
+      p.push = sub;
+    }
+    this.publish();
+  };
+
+  /* Called with true or false whenever the page comes into or goes out of view. */
+  Dealer.prototype.looking = function (id, m) {
+    var p = this.state.people[id];
+    p.looking = m.looking !== false;
+    this.track(id);
+    this.publish();
+  };
+
+  /* The host plays an away person's turn: a check when it is free, otherwise a fold. */
+  Dealer.prototype.skip = function (id, m) {
+    var s = this.state, h = s.hand;
+    if (id !== s.hostId) return this.fail(id, 'not-host');
+    if (s.settings.clock || !h || h.phase !== 'play' || m.hand !== h.no) return;
+    var table = this.table(), seat = s.seats[h.seats[table.toAct]];
+    if (m.n !== table.log.length || !seat || seat.bot || seat.id === id) return;
+    var p = s.people[seat.id];
+    if (p && p.online && p.looking !== false) return;
+    this.move(table, { type: table.legal().canCheck ? 'check' : 'fold' });
+  };
+
+  /* The alert the person to act is owed and when it goes out, or null. At most one per person per turn.
+     Sent at once when the turn reaches someone who is away; sent REMIND_AFTER after they go away during
+     their own turn, which also covers a phone that paused before its "not looking" message got out. */
+  Dealer.prototype.owed = function () {
+    var s = this.state, h = s && s.hand;
+    if (!h || h.phase !== 'play' || s.settings.clock) return null;
+    var seat = s.seats[h.seats[h.table.toAct]];
+    if (!seat || seat.bot || !seat.id || seat.leaving) return null;
+    var p = s.people[seat.id], key = h.no + ':' + h.table.log.length;
+    if (!p || !p.push || p.alertedFor === key || p.awayAt === null || p.awayAt === undefined) return null;
+    return { id: seat.id, person: p, key: key, at: p.awayAt <= h.turnAt ? h.turnAt : p.awayAt + REMIND_AFTER };
+  };
+
+  /* What the alert says: the last move and the pot. Never any cards. */
+  Dealer.prototype.alertText = function (id) {
+    var s = this.state, h = s.hand, t = h.table, last = t.log[t.log.length - 1];
+    var pot = t.players.reduce(function (sum, p) { return sum + p.committed; }, 0);
+    if (!last) {
+      var mine = h.ids.indexOf(id), role = mine === t.bbSeat ? 'in the big blind' : mine === t.sbSeat ? 'in the small blind' : 'first to act';
+      return 'New hand · you\'re ' + role;
+    }
+    var who = t.players[last.seat].name;
+    var move = last.type === 'bet' || last.type === 'raise' ? (last.type === 'bet' ? 'bet ' : 'raised to ') + amount(last.to)
+      : last.type === 'call' ? 'called' : last.type === 'check' ? 'checked' : 'folded';
+    return who + ' ' + move + ' · pot ' + amount(pot);
+  };
+
+  /* Sends the alert that is due, once. */
+  Dealer.prototype.alert = function () {
+    var owed = this.owed();
+    if (!owed || owed.at > this.io.now()) return;
+    owed.person.alertedFor = owed.key;
+    if (!this.io.alert) return;
+    this.io.alert(owed.id, {
+      sub: owed.person.push, body: this.alertText(owed.id), hand: this.state.hand.no,
+      ttl: Math.min(Math.floor(this.closeDelay() / 1000), 24 * 60 * 60)
+    });
+  };
+
+  /* The push service said the subscription is gone. */
+  Dealer.prototype.forgetPush = function (id, endpoint) {
+    var p = this.state && this.state.people[id];
+    if (p && p.push && p.push.endpoint === endpoint) { delete p.push; this.publish(); }
   };
 
   Dealer.prototype.each = function (fn) {
@@ -441,16 +580,17 @@
     var s = this.state, self = this, h = s.hand;
     var view = {
       t: 'table', started: s.started, settings: s.settings,
-      you: { seat: this.seatOf(id), host: id === s.hostId },
+      you: { seat: this.seatOf(id), host: id === s.hostId, alerts: !!(s.people[id] && s.people[id].push) },
       host: this.seatOf(s.hostId),
       seats: s.seats.map(function (seat) {
         return seat && {
           name: seat.name, character: seat.character, bot: !!seat.bot, stack: seat.stack,
-          online: !!seat.bot || self.online(seat.id), leaving: !!seat.leaving
+          online: !!seat.bot || self.online(seat.id), leaving: !!seat.leaving, alerted: self.alerted(seat), away: !seat.bot && !self.here(seat.id)
         };
       }),
       hand: null
     };
+    if (!s.settings.clock && this.io.vapid) view.push = { key: this.io.vapid };
     if (!h) return view;
     var hand = view.hand = { no: h.no, phase: h.phase, fingerprint: h.fingerprint, seals: h.seals, seats: h.seats };
     var table = h.table;
@@ -491,9 +631,20 @@
     return view;
   };
 
+  /* connected and in view */
+  Dealer.prototype.here = function (id) { var p = this.state.people[id]; return !!p && p.online && p.looking !== false; };
+
+  /* An alert went out for this seat's turn that is still under way. */
+  Dealer.prototype.alerted = function (seat) {
+    var s = this.state, h = s.hand, p = seat.id && s.people[seat.id];
+    if (!p || !h || h.phase !== 'play' || !p.alertedFor) return false;
+    return p.alertedFor === h.no + ':' + h.table.log.length && s.seats[h.seats[h.table.toAct]] === seat;
+  };
+
   Dealer.prototype.publish = function () {
     var self = this;
     this.each(function (id) { self.io.send(id, self.view(id)); });
+    this.alert();
   };
 
   /* ---------- client ---------- */
@@ -515,6 +666,7 @@
     this.options.send({ t: 'hello', id: o.id, name: o.name, character: o.character, create: this.create });
     /* a reconnect does not take a seat again after the host removed this player */
     if (!this.removed) this.options.send({ t: 'sit' });
+    this.options.send({ t: 'looking', looking: typeof document === 'undefined' || !document.hidden });
   };
 
   Client.prototype.receive = function (m) {
@@ -618,6 +770,7 @@
       clearTimeout(retry);
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', wake);
+      document.removeEventListener('visibilitychange', look);
         window.removeEventListener('online', wake);
       }
       socket.close();
@@ -651,10 +804,23 @@
        close event may never come. Back in view or online, a closed socket is replaced at once, and an open
        one must answer a ping within PONG_WAIT or it is dropped (its handlers detached, so its late close
        cannot start a second reconnect) and replaced. */
+    /* a socket that is still connecting this long after the page came back is closed and opened again:
+       WebKit bug 308073 reports new sockets that hang after an iPhone resumes */
+    function replaceIfStuck() {
+      var stuck = socket;
+      clearTimeout(pong);
+      pong = setTimeout(function () {
+        if (done || socket !== stuck || stuck.readyState !== 0) return;
+        stuck.onclose = stuck.onmessage = stuck.onopen = null;
+        try { stuck.close(); } catch (e) { /* already gone */ }
+        delay = 1000;
+        open();
+      }, CONNECT_WAIT);
+    }
     function wake() {
       if (done || (typeof document !== 'undefined' && document.hidden)) return;
       if (!socket || socket.readyState > 1) { delay = 1000; return open(); }
-      if (socket.readyState !== 1) return;
+      if (socket.readyState === 0) return replaceIfStuck();
       clearTimeout(pong);
       socket.send('ping');
       pong = setTimeout(function () {
@@ -670,8 +836,11 @@
     }
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', wake);
+      document.addEventListener('visibilitychange', look);
       window.addEventListener('online', wake);
     }
+    /* the room server alerts only someone who is not looking, so it is told every time that changes */
+    function look() { if (socket && socket.readyState === 1) room.send({ t: 'looking', looking: !document.hidden }); }
     room.wake = wake;
     room.send = function (m) { if (socket.readyState === 1) socket.send(JSON.stringify(m)); };
     room.close = finish;
@@ -683,6 +852,6 @@
     /* the Worker named in server/wrangler.toml, under the hosting account's workers.dev name */
     SERVER: 'wss://poker-coach-rooms.poker-coach-2.workers.dev',
     ALPHABET: ALPHABET, CLOCKS: CLOCKS, newCode: newCode, isCode: isCode, link: link, codeFromHash: codeFromHash,
-    ELSEWHERE: ELSEWHERE, cleanSettings: cleanSettings, Dealer: Dealer, Client: Client, browserId: browserId, connect: connect
+    ELSEWHERE: ELSEWHERE, pushUrl: pushUrl, cleanSub: cleanSub, cleanSettings: cleanSettings, Dealer: Dealer, Client: Client, browserId: browserId, connect: connect
   };
 })(window.PC = window.PC || {});

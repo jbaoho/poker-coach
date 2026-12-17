@@ -93,7 +93,7 @@
   /* The offline copy kept by sw.js. Only where a worker may run (https or localhost); from a file nothing
      here does anything, and rooms are not held back. */
   var copy = (function () {
-    var ANSWER_WAIT = 8000; /* ms a check may take, the 18-file download included */
+    var ANSWER_WAIT = 8000; /* ms a check may take, the 20-file download included */
     var HIDDEN_MIN = 10 * 60 * 1000; /* back from this long hidden, look for a newer copy */
     var OFFLINE = 'Rooms need an internet connection. Solo play and lessons work offline.';
     var listeners = [];
@@ -193,6 +193,11 @@
     saveCharacter: function (s) { write('character', s); },
     /* At a friends' table where the host allows hints: whether this player shows the coach panel. */
     loadRoomCoach: function () { return read('roomCoach', true) !== false; },
-    saveRoomCoach: function (shown) { write('roomCoach', !!shown); }
+    saveRoomCoach: function (shown) { write('roomCoach', !!shown); },
+    /* Turn alerts: this browser's choice, and the room it last sat in (a tapped alert goes straight back to that seat). */
+    loadAlerts: function () { return read('alerts', false) === true; },
+    saveAlerts: function (on) { write('alerts', !!on); },
+    loadSeat: function () { var code = read('seat', ''); return typeof code === 'string' ? code : ''; },
+    saveSeat: function (code) { write('seat', code || ''); }
   };
 })(window.PC = window.PC || {});

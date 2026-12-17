@@ -22,13 +22,13 @@ Mac), and uses ImageMagick to make the launch pictures smaller when it is instal
 ## Offline copy and updates
 
 Over https or localhost (never from a file), `js/settings.js` registers `sw.js`, which saves a whole copy of
-the 19 files `index.html` loads: `index.html`, `styles.css`, the font and the 16 scripts. Solo play, lessons
+the 20 files `index.html` loads: `index.html`, `styles.css`, the font and the 17 scripts. Solo play, lessons
 and Settings then work offline after one visit; Settings ends with "Saved for offline on <date>" or "Not saved
 for offline". The worker answers only same-origin GETs for those files, and only to the app's own page. `tests.html` and its scripts,
 `server/`, the icons, the launch pictures, other sites and the room WebSocket always go to the network.
 
-When the app opens, and when it comes back after 10 minutes or more hidden, it fetches the 19 files again
-past the browser's cache. If any bytes differ and all 19 arrive with status 200, they are saved whole as the
+When the app opens, and when it comes back after 10 minutes or more hidden, it fetches the 20 files again
+past the browser's cache. If any bytes differ and all 20 arrive with status 200, they are saved whole as the
 next copy; a failed or partial download keeps the current copy. The next copy is used only at a page load, so
 files never come from two copies, and Home shows a Reload bar once it is ready. Host a room, Join and `#room=`
 links check first: a newer copy reloads the app onto the same screen with the code kept before any

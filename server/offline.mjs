@@ -20,7 +20,7 @@ function equal(actual, expected) {
   if (a !== b) throw new Error('expected ' + b + ', got ' + a);
 }
 
-check('sw.js saves exactly the 19 files index.html loads', () => {
+check('sw.js saves exactly the 20 files index.html loads', () => {
   const html = read('index.html');
   const loaded = ['index.html']
     .concat([...html.matchAll(/<link rel="stylesheet" href="([^"]+)"/g)].map((m) => m[1]))
@@ -30,7 +30,7 @@ check('sw.js saves exactly the 19 files index.html loads', () => {
   vm.createContext(sandbox);
   vm.runInContext(read('sw.js') + '\nthis.FILES = FILES;', sandbox);
   equal([...sandbox.FILES].sort(), [...loaded, ...css].sort());
-  equal(sandbox.FILES.length, 19);
+  equal(sandbox.FILES.length, 20);
 });
 
 /* a page with a clock the check moves and sockets it can break */
@@ -44,15 +44,18 @@ function pageWith() {
     open() { this.readyState = 1; this.onopen(); }
     drop(code) { this.readyState = 3; this.onclose && this.onclose({ code: code || 1006 }); }
   }
-  const listeners = {};
-  const document = { hidden: false, addEventListener: (t, f) => (listeners[t] = f), removeEventListener() {} };
+  /* the page's own listeners for an event run in the order they were added */
+  const handlers = {};
+  const add = (t, f) => (handlers[t] = (handlers[t] || []).concat(f));
+  const listeners = new Proxy(handlers, { get: (h, t) => () => (h[t] || []).forEach((f) => f()) });
+  const document = { hidden: false, addEventListener: add, removeEventListener() {} };
   const page = {
     WebSocket: Socket, document, setInterval: () => 0, clearInterval() {},
     setTimeout: (fn, ms) => { timers.push({ fn, at: now + ms }); return timers.length; },
     clearTimeout: (id) => { if (timers[id - 1]) timers[id - 1].fn = null; },
     crypto: globalThis.crypto
   };
-  page.window = Object.assign(page, { addEventListener: (t, f) => (listeners[t] = f), removeEventListener() {} });
+  page.window = Object.assign(page, { addEventListener: add, removeEventListener() {} });
   vm.createContext(page);
   for (const name of ['cards', 'evaluator', 'engine', 'bots', 'deal', 'chibi', 'room']) vm.runInContext(read('js/' + name + '.js'), page);
   const advance = (ms) => {
@@ -78,7 +81,7 @@ check('coming back, a closed socket is replaced at once, not after the retry wai
 check('coming back, an open socket is sent a ping and kept when the pong comes in time', () => {
   const w = room();
   w.listeners.visibilitychange();
-  equal(w.sockets[0].sent.slice(-1), ['ping']);
+  equal(w.sockets[0].sent.filter((m) => m === 'ping'), ['ping']);
   w.advance(2900);
   w.sockets[0].onmessage({ data: 'pong' });
   w.advance(5000);
@@ -105,8 +108,32 @@ check('a page that is still hidden does not reconnect', () => {
 check('a closed room does not reconnect when the page comes back', () => {
   const w = room();
   w.link.close();
-  w.listeners.visibilitychange ? w.listeners.visibilitychange() : 0;
+  w.listeners.visibilitychange();
   equal(w.sockets.length, 1);
+});
+
+check('coming back, a socket still connecting after 5 seconds is replaced once', () => {
+  const w = pageWith();
+  w.PC.room.connect({ code: 'K7QF2M', name: 'A', character: null, id: 'abc', on() {} });
+  w.listeners.visibilitychange();
+  w.advance(4999);
+  equal(w.sockets.length, 1);
+  w.advance(1);
+  equal(w.sockets.length, 2);
+  w.sockets[1].open();
+  w.advance(20000);
+  equal(w.sockets.length, 2);
+});
+check('the page tells the room when it goes out of view and comes back', () => {
+  const w = room();
+  const looking = () => w.sockets[0].sent.map((m) => { try { return JSON.parse(m); } catch (e) { return null; } })
+    .filter((m) => m && m.t === 'looking').map((m) => m.looking);
+  equal(looking(), [true]);
+  w.document.hidden = true;
+  w.listeners.visibilitychange();
+  w.document.hidden = false;
+  w.listeners.visibilitychange();
+  equal(looking(), [true, false, true]);
 });
 
 if (failed) { console.log(failed + ' failed'); process.exit(1); }

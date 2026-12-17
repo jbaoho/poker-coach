@@ -564,11 +564,14 @@
   /* A room with real Dealer and Client code and a clock under the test's hand. The dealer is remade
      from its stored state for every message, as a server that hibernates does. */
   function friends(choices) {
-    var world = { now: 1000, state: null, queue: [], players: [] };
+    var world = { now: 1000, state: null, queue: [], players: [], alerts: [] };
     function copy(x) { return JSON.parse(JSON.stringify(x)); }
     var io = {
       now: function () { return world.now; },
       random: C.rng(5),
+      vapid: 'PUBLIC-KEY',
+      pushHosts: ['127.0.0.1:9'],
+      alert: function (id, a) { world.alerts.push(Object.assign({ id: id }, copy(a))); },
       bind: function (conn, id) { conn.id = id; },
       reply: function (conn, m) { world.queue.push({ to: conn.player, m: copy(m) }); },
       send: function (id, m) {
@@ -623,6 +626,7 @@
       world.pump();
       return said;
     };
+    world.next = function () { return dealer().nextAlarm(); };
     world.hand = function () { return world.state.hand; };
     world.actor = function () {
       var hand = world.hand(), seat = world.state.seats[hand.seats[hand.table.toAct]];
@@ -908,8 +912,9 @@
     equal([w.state.seats[1].id, friend.client.table.you.seat], [friend.id, 1]);
   });
 
-  test('a dropped player is checked or folded and returns to the same seat and cards', function () {
-    var w = friends({ clock: 0 });
+  /* Question 1 of the turn-alerts plan changed this for rooms with no clock (below); rooms with a clock keep it. */
+  test('in a room with a clock, a dropped player is checked or folded and returns to the same seat and cards', function () {
+    var w = friends({ clock: 45 });
     w.join(1);
     w.join(2);
     w.send(w.host, { t: 'start' });
@@ -1044,6 +1049,159 @@
     var since = w.now;
     equal(w.tick(), 'close');
     equal([w.now - since, w.state], [30 * 60 * 1000, null]);
+  });
+
+  /* ---- turn alerts: the plan "turn alerts for no-clock friends' rooms" and its answers (wait for away players; 24 hours) ---- */
+  var SUB = { endpoint: 'https://web.push.apple.com/abc', p256dh: 'B'.repeat(87), auth: 'A'.repeat(22) };
+  function sub(n) { return Object.assign({}, SUB, { endpoint: SUB.endpoint + n }); }
+  /* a no-clock room of three, all with alerts on and the hand dealt; the host acts until it is a guest's turn */
+  function alertRoom() {
+    var w = friends({ clock: 0 });
+    w.join(1);
+    w.join(2);
+    w.players.forEach(function (p) { w.send(p, { t: 'alerts', sub: sub(p.n) }); });
+    return w;
+  }
+  function hostActsUntilGuest(w) {
+    for (var guard = 0; guard < 5 && w.actor() === w.host; guard++) w.act(w.host, { type: 'call' });
+    return w.actor();
+  }
+
+  test('a no-clock room plays nothing for an away player; the host plays their turn and a guest cannot', function () {
+    var w = alertRoom();
+    w.players.slice(1).forEach(function (p) { w.drop(p); });
+    w.send(w.host, { t: 'start' });
+    var away = hostActsUntilGuest(w), moves = w.hand().table.log.length;
+    equal(w.next(), null, 'nothing is due: no 5 second grace');
+    w.now += 60 * 60 * 1000;
+    equal(w.hand().table.log.length, moves, 'an hour later nothing was played');
+    w.send(w.host, { t: 'skip', hand: w.hand().no, n: moves + 5 });
+    equal(w.hand().table.log.length, moves, 'a skip for a turn that is not the current one');
+    w.send(w.host, { t: 'skip', hand: w.hand().no, n: moves });
+    var made = w.hand().table.log[moves];
+    equal([w.hand().table.log.length, made.type, w.hand().seats[made.seat]], [moves + 1, 'fold', away.n], 'one fold for them, since a check was not free');
+  });
+
+  test('a guest\'s skip is refused, and a skip of a player who is here is ignored', function () {
+    var w = alertRoom();
+    w.send(w.host, { t: 'start' });
+    var actor = hostActsUntilGuest(w), moves = w.hand().table.log.length, guest = w.players.filter(function (p) { return p !== w.host && p !== actor; })[0];
+    w.send(guest, { t: 'skip', hand: w.hand().no, n: moves });
+    equal(errors(guest), ['not-host']);
+    w.send(w.host, { t: 'skip', hand: w.hand().no, n: moves });
+    equal(w.hand().table.log.length, moves, 'connected and looking: not skipped');
+    w.send(actor, { t: 'looking', looking: false });
+    w.send(w.host, { t: 'skip', hand: w.hand().no, n: moves });
+    equal(w.hand().table.log.length, moves + 1, 'not looking: skipped');
+  });
+
+  test('a connected player who is looking gets no alert in a whole hand', function () {
+    var w = alertRoom();
+    w.send(w.host, { t: 'start' });
+    w.playOut();
+    equal(w.alerts, []);
+  });
+
+  test('a player who reports not looking gets one alert for the turn, and no second one', function () {
+    var w = alertRoom();
+    w.players.slice(1).forEach(function (p) { w.send(p, { t: 'looking', looking: false }); });
+    w.send(w.host, { t: 'start' });
+    var away = hostActsUntilGuest(w), moves = w.hand().table.log.length;
+    equal(w.alerts.length, 1);
+    equal([w.alerts[0].id, w.alerts[0].sub.endpoint, w.alerts[0].hand], [away.id, SUB.endpoint + away.n, 1]);
+    ok(/^(New hand · you're (first to act|in the (big|small) blind)|\w+ (called|checked|folded|bet \$|raised to \$).*pot \$[\d,.]+)/.test(w.alerts[0].body), w.alerts[0].body);
+    ok(!/[2-9TJQKA][shdc]/.test(w.alerts[0].body) && w.alerts[0].ttl === 24 * 60 * 60, 'no cards; a time to live of a day');
+    equal(w.hand().table.log.length, moves);
+    w.send(w.host, { t: 'looking', looking: false });
+    w.send(away, { t: 'looking', looking: true });
+    w.send(away, { t: 'looking', looking: false });
+    w.now += 10 * 60 * 1000;
+    w.send(w.host, { t: 'looking', looking: true });
+    equal(w.alerts.length, 1, 'repeated messages in the same turn');
+    equal(w.state.seats[away.n].id, away.id);
+    ok(w.hand().table.log.length === moves && w.players[0].client.table.seats[away.n].alerted, 'the others can read that an alert went out');
+  });
+
+  test('a player who goes away in their own turn is reminded 1 minute later, and not if they come back', function () {
+    var w = alertRoom();
+    w.send(w.host, { t: 'start' });
+    var actor = w.actor();
+    equal(w.alerts.length, 0, 'looking when the turn arrived');
+    w.now += 5000;
+    w.drop(actor);
+    var left = w.now;
+    equal(w.next(), left + 60000);
+    w.tick();
+    equal([w.alerts.length, w.alerts[0].id, w.now - left], [1, actor.id, 60000]);
+    var again = alertRoom();
+    again.send(again.host, { t: 'start' });
+    var gone = again.actor();
+    again.now += 5000;
+    again.drop(gone);
+    again.now += 59000;
+    again.join(gone.n);
+    equal(again.next(), null, 'back before the minute is up');
+    equal(again.alerts, []);
+  });
+
+  test('bots, seats that are leaving and people without alerts are never alerted', function () {
+    var w = friends({ clock: 0, bots: true });
+    var guest = w.join(1);
+    w.send(guest, { t: 'looking', looking: false });
+    w.send(w.host, { t: 'start' });
+    w.playOut();
+    equal(w.alerts, [], 'nobody turned alerts on');
+    w.send(w.host, { t: 'alerts', sub: sub(0) });
+    w.send(guest, { t: 'alerts', sub: sub(1) });
+    w.send(w.host, { t: 'start' });
+    w.send(guest, { t: 'leave' });
+    w.playOut();
+    ok(w.alerts.every(function (a) { return a.id === w.host.id; }), 'only people still seated, never a bot or a seat that is leaving');
+  });
+
+  test('only push services are accepted, only in a room with no clock, and nobody is shown a subscription', function () {
+    var ok1 = ['https://web.push.apple.com/x', 'https://16.push.apple.com/x', 'https://fcm.googleapis.com/fcm/send/x', 'https://updates.push.services.mozilla.com/x', 'https://x.notify.windows.com/x'];
+    var bad = ['http://web.push.apple.com/x', 'https://evil.example/x', 'https://web.push.apple.com.evil.example/x', 'https://fcm.googleapis.com:8443/x', 'https://u:p@fcm.googleapis.com/x', 'http://127.0.0.1:8/x', 'not a url'];
+    equal(ok1.map(function (u) { return !!R.pushUrl(u, ['127.0.0.1:9']); }), ok1.map(function () { return true; }));
+    equal(bad.map(function (u) { return !!R.pushUrl(u, ['127.0.0.1:9']); }), bad.map(function () { return false; }));
+    ok(!!R.pushUrl('http://127.0.0.1:9/x', ['127.0.0.1:9']), 'a stand-in host named by the test');
+    var w = alertRoom();
+    w.send(w.host, { t: 'alerts', sub: Object.assign({}, SUB, { endpoint: 'https://evil.example/x' }) });
+    equal(errors(w.host), ['bad-alerts']);
+    w.send(w.host, { t: 'alerts', sub: Object.assign({}, SUB, { auth: 'short' }) });
+    equal(errors(w.host).length, 2);
+    w.players.forEach(function (p) {
+      equal(last(p.got, 'table').you.alerts, true);
+      p.got.forEach(function (m) { ok(JSON.stringify(m).indexOf('push.apple.com') < 0 && JSON.stringify(m).indexOf(SUB.auth) < 0, 'a subscription was sent back'); });
+    });
+    var timed = friends({ clock: 30 });
+    timed.send(timed.host, { t: 'alerts', sub: SUB });
+    equal(errors(timed.host), ['no-alerts']);
+    equal(!!last(timed.host.got, 'table').push, false, 'a room with a clock offers no alert key');
+    equal(last(w.host.got, 'table').push, { key: 'PUBLIC-KEY' });
+  });
+
+  test('a subscription the push service no longer knows is forgotten and the player\'s switch shows off', function () {
+    var w = alertRoom();
+    var d = new R.Dealer(JSON.parse(JSON.stringify(w.state)), {
+      now: function () { return w.now; }, send: function (id, m) { w.queue.push({ to: w.players.filter(function (p) { return p.id === id; })[0], m: m }); }, random: C.rng(5)
+    });
+    d.forgetPush(w.host.id, 'https://another.example/');
+    equal(d.state.people[w.host.id].push.endpoint, SUB.endpoint + '0', 'another endpoint changes nothing');
+    d.forgetPush(w.host.id, SUB.endpoint + '0');
+    equal([d.state.people[w.host.id].push, d.view(w.host.id).you.alerts], [undefined, false]);
+  });
+
+  test('an empty room closes 24 hours after the last player leaves with no clock, and 30 minutes with one', function () {
+    [[0, 24 * 60 * 60 * 1000], [45, 30 * 60 * 1000]].forEach(function (c) {
+      var w = friends({ clock: c[0] });
+      var two = w.join(1);
+      w.drop(two);
+      w.drop(w.host);
+      var since = w.now;
+      equal(w.tick(), 'close');
+      equal([w.now - since, w.state], [c[1], null]);
+    });
   });
 
   /* characters are saved as they are picked; bots keep fixed ones */

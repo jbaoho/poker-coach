@@ -1,4 +1,4 @@
-/* Keeps a whole copy of the 19 files index.html loads, so solo play and lessons work offline, and swaps
+/* Keeps a whole copy of the 20 files index.html loads, so solo play and lessons work offline, and swaps
    in a newer copy only at a page load. Everything else (tests.html and its scripts, server/, icons,
    launch pictures, other sites, the room WebSocket) is never answered from here.
    To retire this worker, see "Turning the offline copy off" in README.md. */
@@ -6,7 +6,7 @@
 
 /* Keep in step with what index.html loads; `node server/offline.mjs` fails when they differ. */
 var FILES = ['index.html', 'styles.css', 'fonts/big-shoulders-display.woff2'].concat([
-  'cards', 'evaluator', 'equity', 'settings', 'engine', 'bots', 'deal', 'chibi', 'room', 'coach',
+  'cards', 'evaluator', 'equity', 'settings', 'engine', 'bots', 'deal', 'chibi', 'room', 'alerts', 'coach',
   'lessons', 'lessons-advanced', 'ui', 'friends', 'playground', 'intro'
 ].map(function (name) { return 'js/' + name + '.js'; }));
 
@@ -30,7 +30,7 @@ function setMeta(state) {
   return caches.open(META).then(function (c) { return c.put('state', new Response(JSON.stringify(state))); });
 }
 
-/* All 19 from the network, never from the browser's own cache. Rejects when any is unreachable; resolves
+/* All 20 from the network, never from the browser's own cache. Rejects when any is unreachable; resolves
    {bad: true} when any answer is not a 200. */
 function download() {
   return Promise.all(FILES.map(function (file) {
@@ -48,7 +48,7 @@ function same(a, b) {
   return true;
 }
 
-/* Saves a copy whole under its own name; it only counts once all 19 are in. */
+/* Saves a copy whole under its own name; it only counts once all 20 are in. */
 function save(got) {
   var name = PREFIX + Date.now();
   return caches.open(name).then(function (c) {
@@ -145,6 +145,35 @@ self.addEventListener('fetch', function (event) {
       if (navigation && event.resultingClientId) pages.set(event.resultingClientId, name);
       return caches.open(name).then(function (c) { return c.match(urlOf(file)); }).then(function (r) { return r || fetch(req); });
     });
+  }));
+});
+
+/* A push always shows a notification: Safari withdraws permission from a site that receives one and shows
+   nothing. The room server sends one only when the player is not looking, and the tag lets a newer alert
+   replace an older one for the same room. */
+self.addEventListener('push', function (event) {
+  var data = {};
+  try { data = event.data ? event.data.json() : {}; } catch (e) { data = { body: event.data ? event.data.text() : '' }; }
+  var code = typeof data.code === 'string' ? data.code : '';
+  var show = self.registration.showNotification(data.title || 'Your turn', {
+    body: data.body || '', tag: code || 'turn', renotify: true, data: { code: code },
+    icon: urlOf('icons/icon-192.png'), badge: urlOf('icons/icon-192.png')
+  });
+  var badge = self.navigator && self.navigator.setAppBadge ? self.navigator.setAppBadge(1).catch(function () { /* no badge here */ }) : null;
+  event.waitUntil(Promise.all([show, badge]));
+});
+
+/* A tap brings an open app page forward and tells it which room, else opens the app at that room. */
+self.addEventListener('notificationclick', function (event) {
+  var code = (event.notification.data && event.notification.data.code) || '';
+  event.notification.close();
+  event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (all) {
+    var page = all.filter(function (c) { return new URL(c.url).pathname === ROOT || new URL(c.url).pathname === ROOT + 'index.html'; })[0];
+    if (page) {
+      page.postMessage({ t: 'open-room', code: code });
+      return page.focus();
+    }
+    return self.clients.openWindow(urlOf('./') + (code ? '#room=' + code : ''));
   }));
 });
 

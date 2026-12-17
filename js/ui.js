@@ -297,7 +297,7 @@
         return '<button class="size' + (q.to === h.raiseTo ? ' on' : '') + '" data-do="size" data-arg="' + q.to + '"' + off + '>' + q.label + '</button>';
       }).join('') + '<input type="range" id="slider" aria-label="Bet size" min="' + L.minTo + '" max="' + L.maxTo + '" step="' + t.unit + '" value="' + h.raiseTo + '"' + off + '></div>';
     } else {
-      html += '<div class="sizes mute">' + (mine ? 'No raise is possible here.' : 'Waiting for ' + esc(o.waiting) + '…') + '</div>';
+      html += '<div class="sizes mute">' + (mine ? 'No raise is possible here.' : 'Waiting for ' + esc(o.waiting) + '…' + (o.aside || '')) + '</div>';
     }
     return html + '</div>';
   }
