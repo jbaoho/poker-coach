@@ -2,7 +2,7 @@
    dealer is on the room server; this draws what it sends (js/room.js). Only a room uses the network. */
 (function (PC) {
   'use strict';
-  var R = PC.room, H = PC.chibi, K = PC.coach, S = PC.settings, C = PC.cards, E = PC.evaluator;
+  var R = PC.room, H = PC.chibi, K = PC.coach, S = PC.settings, C = PC.cards, E = PC.evaluator, A = PC.alerts;
   var P = PC.copy;
   var kit = PC.ui.kit, esc = kit.esc, money = kit.money;
   var app = document.getElementById('app');
@@ -140,6 +140,8 @@
   }
   function leave() {
     if (!at) return;
+    /* a seat this page gave up is not remembered, so a later alert for it cannot walk back into it */
+    if (S.loadSeat() === at.link.code) S.saveSeat('');
     at.link.send({ t: 'leave' });
     at.link.close();
     at = null;
@@ -158,20 +160,36 @@
       room.lost = m.elsewhere ? 'This room is now open in another tab or window.' : 'Connection lost. Reconnecting…';
     } else if (m.t === 'error') {
       if (m.code === 'no-room' || m.code === 'room-full' || m.code === 'bad-hello' || m.code === 'bad-settings') {
+        if (S.loadSeat() === room.link.code) S.saveSeat('');
         code = room.link.code;
         leave();
         joinError = m.message;
         return kit.go('join');
       }
-      if (m.code === 'removed') { room.lost = m.message; room.gone = true; }
+      if (m.code === 'removed') { S.saveSeat(''); room.lost = m.message; room.gone = true; }
       else if (m.code !== 'bad-action') room.notice = m.message;
     }
     show();
   }
 
+  /* A seat is remembered by room code, so a tapped alert opens the room at the seat this browser holds. In a
+     later no-clock room, an alert subscription this browser already holds is sent again with no prompt. */
+  function rememberSeat(room, m) {
+    if (m.you.seat < 0) return;
+    if (S.loadSeat() !== room.link.code) S.saveSeat(room.link.code);
+    if (!document.hidden) A.seen(room.link.code);
+    if (m.settings.clock || !m.push || m.you.alerts || room.resent || !S.loadAlerts()) return;
+    room.resent = true;
+    A.existing(m.push.key).then(function (sub) {
+      if (sub && at === room) room.link.send({ t: 'alerts', sub: sub });
+      else if (!sub) S.saveAlerts(false);
+    });
+  }
+
   function seeTable(room, m) {
     var h = m.hand;
     room.table = m;
+    rememberSeat(room, m);
     if (!room.gone) room.lost = '';
     if (m.started) room.notice = '';
     if (!h) return;
@@ -320,8 +338,18 @@
     var set = room.table.settings;
     /* on a wide screen a hidden coach is shown again from here; a phone has its own button below the table */
     var show = set.hints && !coachShown ? '<button class="btn ghost small showcoach" data-do="coachview">Show coach</button>' : '';
+    var m = room.table, bell = !set.clock && A.available && m.you.seat >= 0
+      ? '<button class="btn ghost small alerts" data-do="alerts" aria-pressed="' + !!m.you.alerts + '"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M12 3a6 6 0 0 0-6 6v4l-2 3h16l-2-3V9a6 6 0 0 0-6-6zm-2 15a2 2 0 0 0 4 0z" fill="currentColor"/></svg> Alerts ' + (m.you.alerts ? 'on' : 'off') + '</button>' : '';
     return '<div class="bar"><button class="btn ghost small" data-do="leave">Leave room</button><span class="mute">Blinds <span class="num">' + money(set.smallBlind) + ' / ' + money(set.bigBlind) + '</span></span>' +
-      '<span class="barend">' + show + '<button class="btn ghost small" data-do="roominfo">Room <span class="num">' + room.link.code + '</span></button></span></div>';
+      '<span class="barend">' + show + bell + '<button class="btn ghost small" data-do="roominfo">Room <span class="num">' + room.link.code + '</span></button></span></div>';
+  }
+
+  /* In a room with no clock, who the table is waiting for when they are away, and the host's way past them. */
+  function awayLine(room) {
+    var m = room.table, h = m.hand, seat = h && h.phase === 'play' && m.seats[h.toAct];
+    if (m.settings.clock || !seat || seat.bot || !seat.away || h.toAct === m.you.seat) return '';
+    return ' <span class="away">away' + (seat.alerted ? ', alert sent' : '') + '</span>' + (m.you.host
+      ? ' <button class="btn small" data-do="skipturn">Play ' + esc(seat.name) + '\'s turn</button>' : '');
   }
 
   function actionsHtml(room, v) {
@@ -333,9 +361,10 @@
     if (h && h.phase === 'play' && h.seats.indexOf(mine) >= 0) {
       return kit.betBar({
         table: t, state: record, legal: myTurn(room) ? h.legal : null, blocked: record.sent,
-        waiting: t.toAct >= 0 ? t.players[t.toAct].name : '', acts: 'r'
+        waiting: t.toAct >= 0 ? t.players[t.toAct].name : '', acts: 'r', aside: awayLine(room)
       });
     }
+    if (h && h.phase === 'play' && awayLine(room)) return wide('<p class="mute center">Waiting for ' + esc(m.seats[h.toAct].name) + '…' + awayLine(room) + '</p>');
     if (h && h.phase !== 'over') return wide('<p class="mute center">' + (h.seats.indexOf(mine) >= 0 ? 'Shuffling…' : 'A hand is under way. You join at the next one.') + '</p>');
     var buttons = '';
     if (seat.stack <= 0) buttons += '<button class="btn charge wide" data-do="rebuy">Rebuy ' + money(m.settings.buyIn) + '</button>';
@@ -438,7 +467,25 @@
     random: function () { save(H.random()); redraw(); },
     create: function () { if (R.cleanSettings(roomSettings())) goOnline('host', '', function () { enter(''); }); },
     join: function () { if (R.isCode(code)) goOnline('join', code, function () { enter(code); }); },
-    leave: function () { kit.closePop(); leave(); kit.go('friends'); },
+    leave: function () { kit.closePop(); S.saveSeat(''); leave(); kit.go('friends'); },
+    skipturn: function () {
+      var h = at.table.hand;
+      if (h && h.phase === 'play') at.link.send({ t: 'skip', hand: h.no, n: h.log.length });
+    },
+    alerts: function () {
+      var room = at, m = room.table;
+      if (m.you.alerts) {
+        room.link.send({ t: 'alerts', sub: null });
+        S.saveAlerts(false);
+        return A.turnOff();
+      }
+      /* started inside the tap: iOS shows its permission prompt only from one */
+      A.turnOn(m.push && m.push.key).then(function (r) {
+        if (at !== room) return;
+        if (r.sub) { S.saveAlerts(true); room.link.send({ t: 'alerts', sub: r.sub }); }
+        else kit.showPop('<h2>Turn alerts</h2><p>' + esc(r.note) + '</p><button class="btn small" data-do="close">Close</button>');
+      });
+    },
     start: function () { at.link.send({ t: 'start' }); },
     rebuy: function () { at.link.send({ t: 'rebuy' }); },
     showcards: function () { at.link.send({ t: 'show', hand: at.table.hand.no }); },
@@ -513,10 +560,13 @@
     choices[key] = key === 'hints' || key === 'bots' ? value === 'true' : Number(value);
   });
 
-  /* a #room= link opens Join with the code filled in */
+  /* a #room= link opens Join with the code filled in; for the room this browser last sat in, the table */
   function follow() {
-    var found = R.codeFromHash(location.hash);
-    if (!found || (at && at.link.code === found)) return;
+    openRoom(R.codeFromHash(location.hash));
+  }
+  function openRoom(found) {
+    if (!found) return;
+    if (at && at.link.code === found) return kit.go('room');
     leave();
     code = found;
     joinError = '';
@@ -526,11 +576,29 @@
     P.fresh().then(function (verdict) {
       if (verdict === 'reload') P.reloadInto({ screen: 'join', code: found });
       else if (verdict === 'offline') { joinError = P.OFFLINE; if (kit.screen() === 'join') kit.go('join'); }
+      else if (S.loadSeat() === found && kit.screen() === 'join') enter(found);
     });
   }
   window.addEventListener('hashchange', follow);
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden && at && at.table && at.table.you.seat >= 0) A.seen(at.link.code);
+  });
+  /* a tapped alert reaches an open page through the worker */
+  if (A.available) {
+    navigator.serviceWorker.addEventListener('message', function (ev) {
+      if (!ev.data || ev.data.t !== 'open-room' || !R.isCode(ev.data.code)) return;
+      /* an alert for another room never takes a player out of the one they are in */
+      if (at && at.link.code !== ev.data.code) return;
+      openRoom(ev.data.code);
+    });
+  }
   follow();
   var resume = P.resumed();
   if (resume && resume.screen === 'host') kit.go('host');
-  else if (resume && resume.screen === 'join' && R.isCode(resume.code)) { code = resume.code; kit.go('join'); }
+  else if (resume && resume.screen === 'join' && R.isCode(resume.code)) {
+    code = resume.code;
+    kit.go('join');
+    /* the copy was just refreshed, so the table can open now */
+    if (S.loadSeat() === resume.code) enter(resume.code);
+  }
 })(window.PC = window.PC || {});
