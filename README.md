@@ -22,13 +22,13 @@ Mac), and uses ImageMagick to make the launch pictures smaller when it is instal
 ## Offline copy and updates
 
 Over https or localhost (never from a file), `js/settings.js` registers `sw.js`, which saves a whole copy of
-the 20 files `index.html` loads: `index.html`, `styles.css`, the font and the 17 scripts. Solo play, lessons
+the 21 files `index.html` loads: `index.html`, `styles.css`, the font and the 18 scripts. Solo play, lessons
 and Settings then work offline after one visit; Settings ends with "Saved for offline on <date>" or "Not saved
 for offline". The worker answers only same-origin GETs for those files, and only to the app's own page. `tests.html` and its scripts,
 `server/`, the icons, the launch pictures, other sites and the room WebSocket always go to the network.
 
-When the app opens, and when it comes back after 10 minutes or more hidden, it fetches the 20 files again
-past the browser's cache. If any bytes differ and all 20 arrive with status 200, they are saved whole as the
+When the app opens, and when it comes back after 10 minutes or more hidden, it fetches the 21 files again
+past the browser's cache. If any bytes differ and all 21 arrive with status 200, they are saved whole as the
 next copy; a failed or partial download keeps the current copy. The next copy is used only at a page load, so
 files never come from two copies, and Home shows a Reload bar once it is ready. Host a room, Join and `#room=`
 links check first: a newer copy reloads the app onto the same screen with the code kept before any
@@ -70,6 +70,19 @@ hints and whether bots fill empty seats. Where hints are on, each player can hid
 this browser remembers it. Apart from the update check above, only a room uses the network: it connects to a small server in
 `server/`, a Cloudflare Worker with one Durable Object per room, which deploys from `main`. The screens are
 in `js/friends.js`, the dealer and connection in `js/room.js`.
+
+**Chat** is in every friends' room, in the lobby and at the table. Anyone in the room may talk, unless the host
+removed them; bots never do. A message is one line, cut at 200 characters, and a person may send 5 in 10
+seconds. Each person reads what was said since they first joined the room, including after a dropped
+connection, never what came before. While someone types, a thinking bubble with three dots shows over their
+chibi for everyone else, and a sent message shows over their seat for 5 seconds. Typing is passed on and
+never kept. The room server keeps the last 50 messages, under their own storage key apart from the table,
+until the room closes. A chat message never sends a notification. The box is `js/chat.js`, in its own
+`<section id="chat">` beside `#app`: the table redraws everything inside `#app` on every table message, which
+would empty a box there and drop an iPhone's keyboard. Chat signals and messages repaint only the felt, the
+Chat button and the box, so the bet buttons and slider stay put during your turn. On a phone it opens from a Chat button in the room
+bar, above the bet buttons; on a wide screen with the coach shown it sits under the coach, and in the lobby
+it is always open.
 
 Every hand, solo or with friends, is shuffled by `js/deal.js` from `crypto.getRandomValues`. In a room the
 server seals each of the 52 cards on its own with SHA-256 and sends every player the seals before they add

@@ -93,7 +93,7 @@
   /* The offline copy kept by sw.js. Only where a worker may run (https or localhost); from a file nothing
      here does anything, and rooms are not held back. */
   var copy = (function () {
-    var ANSWER_WAIT = 8000; /* ms a check may take, the 20-file download included */
+    var ANSWER_WAIT = 8000; /* ms a check may take, the 21-file download included */
     var HIDDEN_MIN = 10 * 60 * 1000; /* back from this long hidden, look for a newer copy */
     var OFFLINE = 'Rooms need an internet connection. Solo play and lessons work offline.';
     var listeners = [];

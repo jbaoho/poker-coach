@@ -34,9 +34,13 @@ export class Room {
     this.env = env;
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
     this.outbox = [];
+    /* the last typing signal per person: typing is never saved, so this is all the memory it has */
+    this.memory = {};
     ctx.blockConcurrencyWhile(async () => {
       this.state = (await ctx.storage.get('room')) || null;
       this.code = (await ctx.storage.get('code')) || '';
+      /* the last messages live under their own key so a message never rewrites the table and a move never rewrites the chat */
+      this.chat = (await ctx.storage.get('chat')) || { list: [], seq: 0, since: {}, said: {} };
       this.keys = null;
       /* only a room with no clock sends alerts; a failed read leaves the room playing without them */
       if (!this.state || !this.state.settings.clock) {
@@ -67,6 +71,8 @@ export class Room {
       closeAfter: Number(this.env.CLOSE_AFTER_MS) || 0,
       vapid: this.keys && this.keys.publicKey,
       pushHosts: String(this.env.PUSH_HOSTS || '').split(',').filter(Boolean),
+      chat: this.chat,
+      memory: this.memory,
       alert: (id, alert) => this.outbox.push(Object.assign({ id }, alert)),
       reply: (conn, message) => send(conn.ws, message),
       send: (id, message) => {
@@ -101,8 +107,10 @@ export class Room {
     try { message = JSON.parse(text); } catch (e) { return ws.close(1007, 'not JSON'); }
     const dealer = this.dealer();
     dealer.receive({ ws, id: this.playerOf(ws) }, message);
-    await this.save(dealer);
-    await this.deliver();
+    /* a typing signal is passed on and never written; a message writes only the chat */
+    if (dealer.scope === 'room') await this.save(dealer);
+    if (dealer.chatDirty) await this.ctx.storage.put('chat', this.chat);
+    if (dealer.scope !== 'none') await this.deliver();
   }
 
   /* One request per alert. A push service that no longer knows the subscription (404 or 410) loses it;
@@ -157,6 +165,7 @@ export class Room {
     const dealer = this.dealer();
     if (dealer.alarm() === 'close') {
       this.state = null;
+      this.chat = { list: [], seq: 0, since: {}, said: {} };
       for (const ws of this.ctx.getWebSockets()) ws.close(1000, 'room closed');
       await this.ctx.storage.deleteAll();
       return;

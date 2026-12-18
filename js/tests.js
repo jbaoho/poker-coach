@@ -570,6 +570,9 @@
       now: function () { return world.now; },
       random: C.rng(5),
       vapid: 'PUBLIC-KEY',
+      /* kept across dealers the way a server's storage and memory are */
+      chat: { list: [], seq: 0, since: {}, said: {} },
+      memory: {},
       pushHosts: ['127.0.0.1:9'],
       alert: function (id, a) { world.alerts.push(Object.assign({ id: id }, copy(a))); },
       bind: function (conn, id) { conn.id = id; },
@@ -579,6 +582,8 @@
       }
     };
     function dealer() { return new R.Dealer(world.state && copy(world.state), io); }
+    world.dealer = dealer;
+    world.chat = io.chat;
     function keep(d) { world.state = d.state && copy(d.state); }
     world.pump = function () {
       while (world.queue.length) {
@@ -1202,6 +1207,86 @@
     equal(d.state.people[w.host.id].push.endpoint, SUB.endpoint + '0', 'another endpoint changes nothing');
     d.forgetPush(w.host.id, SUB.endpoint + '0');
     equal([d.state.people[w.host.id].push, d.view(w.host.id).you.alerts], [undefined, false]);
+  });
+
+  /* Chat in friends' rooms (approved plan POC-58): one line, cleaned, cut at 200, 5 per 10 s, none from a removed
+     player; history only from a person's first hello (the captain's answer "since"); typing never saved. */
+  function said(p) { return last(p.got, 'chat') && p.got.filter(function (m) { return m.t === 'chat'; }).reduce(function (all, m) { return all.concat(m.list); }, []).map(function (e) { return e.text; }); }
+
+  test('a message is cleaned, cut at 200 whole characters and refused when empty', function () {
+    var w = friends();
+    var two = w.join(1);
+    w.send(w.host, { t: 'say', text: '  hi‮\nthere\u0007  ' });
+    w.send(w.host, { t: 'say', text: 'a'.repeat(250) });
+    w.send(w.host, { t: 'say', text: '😀'.repeat(201) });
+    w.send(w.host, { t: 'say', text: '  ‮ \n ' });
+    w.send(w.host, { t: 'say', text: 42 });
+    var got = two.got.filter(function (m) { return m.t === 'chat'; }).reduce(function (all, m) { return all.concat(m.list); }, []);
+    equal(got.map(function (e) { return e.text; }).slice(0, 2), ['hi there', 'a'.repeat(200)]);
+    equal([Array.from(got[2].text).length, got[2].text.length], [200, 400], 'an emoji is never split');
+    equal(got.length, 3, 'empty and non-text messages were refused');
+    equal(got[0], { id: 1, seat: 0, name: 'P0', character: PC.chibi.DEFAULT, text: 'hi there', at: got[0].at });
+    equal(errors(w.host), []);
+  });
+
+  test('the sixth message in 10 seconds is refused, and the seventh goes through once the first has aged out', function () {
+    var w = friends();
+    var two = w.join(1);
+    for (var i = 1; i <= 6; i++) { w.send(w.host, { t: 'say', text: 'm' + i }); w.now += 1000; }
+    equal(said(two), ['m1', 'm2', 'm3', 'm4', 'm5']);
+    equal(errors(w.host), ['slow-down']);
+    equal(last(w.host.got, 'error').message, 'Wait a moment before the next message.');
+    w.now += 4001; /* 10.001 s after the first */
+    w.send(w.host, { t: 'say', text: 'm7' });
+    equal(said(two).slice(-1), ['m7']);
+    w.send(two, { t: 'say', text: 'mine' });
+    equal(said(w.host).slice(-1), ['mine'], 'the limit is for each person');
+  });
+
+  test('a player the host removed cannot chat, and their typing is not passed on', function () {
+    var w = friends();
+    var two = w.join(1), three = w.join(2);
+    w.send(w.host, { t: 'remove', seat: 1 });
+    w.send(two, { t: 'say', text: 'still here?' });
+    w.send(two, { t: 'typing', on: true });
+    equal(errors(two), ['removed', 'no-chat']);
+    equal([said(three), last(three.got, 'typing')], [[], undefined]);
+    equal(w.chat.list, []);
+  });
+
+  test('each person reads only what was said since their first hello, including after a drop', function () {
+    var w = friends();
+    var two = w.join(1);
+    w.send(w.host, { t: 'say', text: 'before' });
+    var three = w.join(2);
+    equal(last(three.got, 'chat').list, [], 'a late friend starts fresh');
+    w.drop(two);
+    w.send(w.host, { t: 'say', text: 'while you were away' });
+    two = w.join(1);
+    equal(last(two.got, 'chat').list.map(function (e) { return e.text; }), ['before', 'while you were away'], 'a returning friend gets all since they came');
+    equal(said(three), ['while you were away']);
+  });
+
+  test('a typing signal reaches everyone else and is marked as not saved', function () {
+    var w = friends();
+    var two = w.join(1), three = w.join(2);
+    w.send(two, { t: 'typing', on: true });
+    equal(last(three.got, 'typing'), { t: 'typing', seat: 1, name: 'P1', on: true });
+    equal([last(w.host.got, 'typing') !== undefined, last(two.got, 'typing')], [true, undefined], 'the sender is not told');
+    var d = w.dealer();
+    d.receive(three.conn, { t: 'typing', on: true });
+    equal([d.scope, d.chatDirty], ['none', false]);
+    d = w.dealer();
+    d.receive(three.conn, { t: 'say', text: 'hi' });
+    equal([d.scope, d.chatDirty], ['chat', true]);
+    equal(w.chat.list.length, 1, 'only the message is in the chat');
+    w.pump();
+    w.now += 500;
+    var heard = w.host.got.filter(function (m) { return m.t === 'typing'; }).length;
+    w.send(two, { t: 'typing', on: true });
+    equal(w.host.got.filter(function (m) { return m.t === 'typing'; }).length, heard, 'the same signal within a second is not passed on again');
+    w.send(two, { t: 'typing', on: false });
+    equal(last(w.host.got, 'typing').on, false, 'turning it off is');
   });
 
   test('an empty room closes 24 hours after the last player leaves with no clock, and 30 minutes with one', function () {

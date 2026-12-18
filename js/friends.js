@@ -134,6 +134,12 @@
       on: function (m) { if (at === room) receive(room, m); }
     });
     room.link = link;
+    /* chat is wired here so a message from before the table appears is still kept */
+    PC.chat.begin({
+      send: function (m) { return at === room && link.send(m); },
+      redraw: function () { if (at === room) showBubbles(); },
+      me: function () { return { seat: room.table ? room.table.you.seat : -1, name: myName() || 'Player' }; }
+    });
     joinError = '';
     ticking = setInterval(tick, 250);
     kit.go('room');
@@ -145,13 +151,28 @@
     at.link.send({ t: 'leave' });
     at.link.close();
     at = null;
+    PC.chat.end();
     clearInterval(ticking);
     try { if (location.hash) history.replaceState(null, '', location.href.split('#')[0]); } catch (e) { /* a file page may refuse */ }
   }
 
   function show() { if (kit.screen() === 'room') redraw(); }
 
+  /* A typing signal, a message or a bubble running out changes only the seats' bubbles, the chat box and the Chat button. */
+  function showBubbles() {
+    if (kit.screen() !== 'room' || !at) return;
+    if (at.table && at.table.started) {
+      kit.setView(view(at));
+      if (!kit.paintFelt()) return redraw();
+    }
+    PC.chat.sync();
+  }
+
   function receive(room, m) {
+    if (m.t === 'typing' || m.t === 'chat' || m.t === 'closed' || m.code === 'slow-down' || m.code === 'no-chat') {
+      if (PC.chat.receive(m)) return;
+    }
+    if (m.t === 'typing' || m.t === 'chat') return showBubbles();
     if (m.t === 'table') seeTable(room, m);
     else if (m.t === 'check') {
       var record = room.hand && room.hand.no === m.hand ? room.hand : room.last;
@@ -233,6 +254,9 @@
       var who = (inHand && record.people[s]) || m.seats[s] || { name: 'Player', stack: 0 };
       var now = m.seats[s] && m.seats[s].name === who.name ? m.seats[s] : null;
       var p = { name: who.name, character: who.character, bot: who.bot, away: now && !now.online, seat: s };
+      /* a seat that shows offline keeps no dots, whatever was last said about it */
+      if (!who.bot) p.bubble = PC.chat.bubbleOf(s, s === mine);
+      if (p.bubble && p.bubble.kind === 'think' && p.away) p.bubble = null;
       if (!inHand) {
         return Object.assign(p, {
           stack: who.stack, bet: 0, won: 0, hole: [], out: true, folded: false, allIn: false,
@@ -340,8 +364,10 @@
     var show = set.hints && !coachShown ? '<button class="btn ghost small showcoach" data-do="coachview">Show coach</button>' : '';
     var m = room.table, bell = !set.clock && A.available && m.you.seat >= 0
       ? '<button class="btn ghost small alerts" data-do="alerts" aria-pressed="' + !!m.you.alerts + '"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M12 3a6 6 0 0 0-6 6v4l-2 3h16l-2-3V9a6 6 0 0 0-6-6zm-2 15a2 2 0 0 0 4 0z" fill="currentColor"/></svg> Alerts ' + (m.you.alerts ? 'on' : 'off') + '</button>' : '';
-    return '<div class="bar"><button class="btn ghost small" data-do="leave">Leave room</button><span class="mute">Blinds <span class="num">' + money(set.smallBlind) + ' / ' + money(set.bigBlind) + '</span></span>' +
-      '<span class="barend">' + show + bell + '<button class="btn ghost small" data-do="roominfo">Room <span class="num">' + room.link.code + '</span></button></span></div>';
+    /* chat.js fills the button in (its label and unread count) after every draw, so a message never needs the bar redrawn */
+    var chat = '<button class="btn ghost small chatbtn" data-do="chat"></button>';
+    return '<div class="bar"><button class="btn ghost small" data-do="leave">Leave room</button><span class="mute blinds">Blinds <span class="num">' + money(set.smallBlind) + ' / ' + money(set.bigBlind) + '</span></span>' +
+      '<span class="barend">' + show + bell + chat + '<button class="btn ghost small" data-do="roominfo">Room <span class="num">' + room.link.code + '</span></button></span></div>';
   }
 
   /* In a room with no clock, who the table is waiting for when they are away, and the host's way past them. */
@@ -486,6 +512,7 @@
         else kit.showPop('<h2>Turn alerts</h2><p>' + esc(r.note) + '</p><button class="btn small" data-do="close">Close</button>');
       });
     },
+    chat: function () { PC.chat.toggle(); },
     start: function () { at.link.send({ t: 'start' }); },
     rebuy: function () { at.link.send({ t: 'rebuy' }); },
     showcards: function () { at.link.send({ t: 'show', hand: at.table.hand.no }); },

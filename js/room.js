@@ -5,6 +5,15 @@
      looking  {looking: bool} whether the page is in view; sent on every connection and visibilitychange.
      skip     {hand, n}, host only, no-clock rooms: plays an away player's turn (check when free, else fold).
    Dealer to app: table (public state), cards (your two only, with what opens them), error.
+   For chat, which anyone in the room may use unless the host removed them (bots never chat):
+     typing   {on: bool} app to dealer: the person is typing. The dealer passes {t: 'typing', seat, name, on}
+              to everyone else (seat is -1 without a seat) and never saves it: dealer.scope is 'none'.
+     say      {text} app to dealer: one line, cleaned and cut at 200 characters, at most 5 per 10 seconds.
+              The dealer answers everyone with {t: 'chat', list: [{id, seat, name, character, text, at}]}.
+     chat     dealer to app, on every hello too: the messages sent since this person first said hello.
+   A room keeps the last 50 messages in io.chat, which the transport saves under its own key, apart from the
+   table: after a message dealer.scope is 'none' (typing), 'chat' (say) or 'room' (anything else), and
+   dealer.chatDirty says whether the chat changed too.
    A no-clock room never plays an away person's turn by itself; the dealer asks io.alert for at most one
    push per person per turn instead.
    The client emits check once a hand is over and it has matched every card it saw to its seal. */
@@ -24,6 +33,11 @@
   var REMIND_AFTER = 60 * 1000; /* away during your own turn: the alert goes out this long after */
   var CONNECT_WAIT = 5000; /* ms a new socket may stay connecting after the page comes back */
   var PONG_WAIT = 3000; /* ms a ping may go unanswered before the socket is called dead */
+  var CHAT_KEEP = 50;      /* messages a room remembers */
+  var CHAT_LENGTH = 200;   /* characters in a message */
+  var CHAT_BURST = 5;      /* messages one person may send in CHAT_WINDOW */
+  var CHAT_WINDOW = 10000;
+  var TYPING_GAP = 1000;   /* the least time between two equal typing signals from one person */
   var ELSEWHERE = 4000;   /* the WebSocket close code for a seat opened on another connection */
 
   function newCode() {
@@ -73,7 +87,9 @@
     'bad-action': 'That move is not allowed now.',
     'removed': 'The host removed you from the table.',
     'no-alerts': 'Turn alerts are only for rooms with no clock.',
-    'bad-alerts': 'That alert subscription cannot be used.'
+    'bad-alerts': 'That alert subscription cannot be used.',
+    'slow-down': 'Wait a moment before the next message.',
+    'no-chat': 'You can no longer chat in this room.'
   };
 
   /* Where a push may be posted: a page cannot make the server post anywhere else. extra is a list of
@@ -94,6 +110,13 @@
     if (!/^[A-Za-z0-9_-]{87}$/.test(sub.p256dh) || !/^[A-Za-z0-9_-]{22}$/.test(sub.auth)) return null;
     return { endpoint: sub.endpoint, p256dh: sub.p256dh, auth: sub.auth };
   }
+  /* One line a person sent: control, line-break and direction-override characters removed, spaces trimmed,
+     cut at CHAT_LENGTH whole characters so an emoji is never split. */
+  function cleanText(text) {
+    var one = (typeof text === 'string' ? text : '').replace(/[\r\n\u2028\u2029]+/g, ' ')
+      .replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').trim();
+    return Array.from(one).slice(0, CHAT_LENGTH).join('').trim();
+  }
   function amount(cents) {
     var text = (Math.abs(cents) / 100).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
     return (cents < 0 ? '-$' : '$') + text;
@@ -103,10 +126,21 @@
      data, so a server can store it between messages.
      io: {send(id, message), bind(conn, id), reply(conn, message), now(), random(), closeAfter,
           vapid (the public key a page subscribes to), pushHosts (extra host:port stand-ins a subscription may name),
-          alert(id, {sub, body, hand, ttl}) (send one web push; the dealer calls it at most once per person per turn)} */
+          alert(id, {sub, body, hand, ttl}) (send one web push; the dealer calls it at most once per person per turn),
+          chat (the object the last dealer kept the messages in, saved under its own key; made when absent),
+          memory (an object that outlives one dealer, for the throttle on typing signals)} */
   function Dealer(state, io) {
     this.state = state || null;
     this.io = io;
+    /* the last messages; the transport hands the same object back each time and saves it after a message */
+    this.chat = io.chat || { list: [], seq: 0, since: {}, said: {} };
+    /* what the transport must save: 'room' (default), 'chat' (the messages only) or 'none' (nothing) */
+    this.scope = 'room';
+    /* the chat changed and must be saved even when the table did not */
+    this.chatDirty = false;
+    /* the last typing signal passed on for each person; typing is never saved, so a transport that remakes
+       the dealer per message keeps this object (io.memory) alive */
+    this.memory = io.memory || {};
   }
 
   Dealer.prototype.fail = function (id, code) { this.io.send(id, { t: 'error', code: code, message: ERRORS[code] }); };
@@ -131,7 +165,7 @@
     if (!id || !this.state || !this.state.people[id]) return;
     var act = {
       sit: this.sit, start: this.start, act: this.act, bytes: this.bytes, show: this.show, rebuy: this.rebuy, remove: this.remove, leave: this.leave,
-      alerts: this.alerts, looking: this.looking, skip: this.skip
+      alerts: this.alerts, looking: this.looking, skip: this.skip, typing: this.typing, say: this.say
     };
     if (Object.prototype.hasOwnProperty.call(act, m.t)) act[m.t].call(this, id, m);
   };
@@ -157,10 +191,12 @@
     /* alerts stay on across a reconnect; the page says right after hello whether it is in view */
     s.people[m.id] = { name: cleanName(m.name), character: PC.chibi.clean(m.character), online: true, offlineAt: null, looking: true, awayAt: null, push: before.push, alertedFor: before.alertedFor };
     s.closeAt = null;
+    if (!this.chat.since[m.id]) { this.chat.since[m.id] = this.chat.seq + 1; this.chatDirty = true; }
     var seat = this.seatOf(m.id);
     if (seat >= 0) { s.seats[seat].name = s.people[m.id].name; s.seats[seat].character = s.people[m.id].character; }
     this.io.bind(conn, m.id);
     this.publish();
+    this.io.send(m.id, { t: 'chat', list: this.chatFor(m.id) });
     this.sendCards(m.id);
     this.schedule();
   };
@@ -191,6 +227,7 @@
     if (s.seats.some(function (seat) { return seat && seat.pending === id; })) return this.publish();
     var at = this.roomFor(m.seat);
     if (at < 0) return this.fail(id, 'room-full');
+    if (s.removed) delete s.removed[id];
     /* a bot in the running hand plays it out first */
     if (s.seats[at] && this.inHand(at)) s.seats[at].pending = id;
     else s.seats[at] = this.occupant(id);
@@ -409,7 +446,10 @@
     if (id !== s.hostId) return this.fail(id, 'not-host');
     var seat = Number.isInteger(m.seat) && s.seats[m.seat];
     if (!seat || seat.id === id) return;
-    if (seat.id) this.fail(seat.id, 'removed');
+    if (seat.id) {
+      this.fail(seat.id, 'removed');
+      (s.removed = s.removed || {})[seat.id] = true;
+    }
     this.unseat(m.seat, 'removed');
     this.schedule();
   };
@@ -506,6 +546,50 @@
       p.push = sub;
     }
     this.publish();
+  };
+
+  /* ---------- chat ---------- */
+
+  /* What this person may read: messages sent since they first said hello. */
+  Dealer.prototype.chatFor = function (id) {
+    var from = this.chat.since[id] || this.chat.seq + 1;
+    return this.chat.list.filter(function (e) { return e.id >= from; });
+  };
+
+  /* Anyone in the room, except someone the host removed and who has not sat down since. */
+  Dealer.prototype.mayChat = function (id) {
+    var s = this.state, at = this.seatOf(id);
+    if (!s.people[id] || (s.removed && s.removed[id])) return false;
+    return at < 0 || s.seats[at].leaving !== 'removed';
+  };
+
+  Dealer.prototype.typing = function (id, m) {
+    var self = this, s = this.state, now = this.io.now(), on = m.on === true;
+    this.scope = 'none';
+    if (!this.mayChat(id)) return;
+    var last = this.memory[id];
+    if (last && last.on === on && now - last.at < TYPING_GAP) return;
+    this.memory[id] = { on: on, at: now };
+    var out = { t: 'typing', seat: this.seatOf(id), name: s.people[id].name, on: on };
+    this.each(function (other) { if (other !== id) self.io.send(other, out); });
+  };
+
+  Dealer.prototype.say = function (id, m) {
+    var s = this.state, chat = this.chat, now = this.io.now(), self = this;
+    this.scope = 'chat';
+    if (!this.mayChat(id)) return this.fail(id, 'no-chat');
+    var text = cleanText(m.text);
+    if (!text) return;
+    var recent = (chat.said[id] || []).filter(function (at) { return now - at < CHAT_WINDOW; });
+    if (recent.length >= CHAT_BURST) return this.fail(id, 'slow-down');
+    recent.push(now);
+    chat.said[id] = recent;
+    var p = s.people[id], at = this.seatOf(id);
+    var entry = { id: ++chat.seq, seat: at, name: p.name, character: p.character, text: text, at: now };
+    this.chatDirty = true;
+    chat.list.push(entry);
+    if (chat.list.length > CHAT_KEEP) chat.list.splice(0, chat.list.length - CHAT_KEEP);
+    this.each(function (other) { self.io.send(other, { t: 'chat', list: [entry] }); });
   };
 
   /* Called with true or false whenever the page comes into or goes out of view. */
@@ -847,7 +931,12 @@
     /* the room server alerts only someone who is not looking, so it is told every time that changes */
     function look() { if (socket && socket.readyState === 1) room.send({ t: 'looking', looking: !document.hidden }); }
     room.wake = wake;
-    room.send = function (m) { if (socket.readyState === 1) socket.send(JSON.stringify(m)); };
+    /* true when the socket took the message; a page that is reconnecting drops it */
+    room.send = function (m) {
+      if (socket.readyState !== 1) return false;
+      socket.send(JSON.stringify(m));
+      return true;
+    };
     room.close = finish;
     open();
     return room;
@@ -857,6 +946,6 @@
     /* the Worker named in server/wrangler.toml, under the hosting account's workers.dev name */
     SERVER: 'wss://poker-coach-rooms.poker-coach-2.workers.dev',
     ALPHABET: ALPHABET, CLOCKS: CLOCKS, newCode: newCode, isCode: isCode, link: link, codeFromHash: codeFromHash,
-    ELSEWHERE: ELSEWHERE, pushUrl: pushUrl, cleanSub: cleanSub, cleanSettings: cleanSettings, Dealer: Dealer, Client: Client, browserId: browserId, connect: connect
+    ELSEWHERE: ELSEWHERE, pushUrl: pushUrl, cleanSub: cleanSub, CHAT_KEEP: CHAT_KEEP, cleanSettings: cleanSettings, Dealer: Dealer, Client: Client, browserId: browserId, connect: connect
   };
 })(window.PC = window.PC || {});
