@@ -168,7 +168,7 @@
     if (!box) return;
     box.querySelector('.typingline').textContent = text;
     noticeUntil = Date.now() + 3000;
-    setTimeout(function () { if (Date.now() >= noticeUntil) draw(); }, 3000);
+    setTimeout(function () { if (Date.now() >= noticeUntil) draw(); }, 3010);
   }
 
   /* ---------- where it sits ---------- */
