@@ -159,13 +159,16 @@
     var who = typingNames();
     var text = who.length ? who.join(', ') + (who.length > 1 ? ' are' : ' is') + ' typing…' : '';
     var p = box.querySelector('.typingline');
+    /* every table redraw and friend's signal lands here; a notice keeps the line until its time is up */
+    if (Date.now() < noticeUntil) return;
     if (p.textContent !== text) p.textContent = text;
   }
+  var noticeUntil = 0;
   function notice(text) {
     if (!box) return;
-    var p = box.querySelector('.typingline');
-    p.textContent = text;
-    setTimeout(function () { if (p.textContent === text) draw(); }, 3000);
+    box.querySelector('.typingline').textContent = text;
+    noticeUntil = Date.now() + 3000;
+    setTimeout(function () { if (Date.now() >= noticeUntil) draw(); }, 3000);
   }
 
   /* ---------- where it sits ---------- */
