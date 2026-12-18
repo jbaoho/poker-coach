@@ -14,6 +14,7 @@
   var IDLE_AFTER = 5000;  /* no keystroke for this long ends typing */
   var KEEP = PC.room.CHAT_KEEP;
   var WIDE = 861;
+  var ICON = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M4 4h16a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H9l-5 4V5a1 1 0 0 1 1-1z" fill="currentColor"/></svg>';
 
   var room = null;        /* {send(message), me() -> {seat, name}} while a room is joined */
   var log = [], typing = {}, saying = {}, unread = 0, open = false, history = true, tellsOn = false;
@@ -202,9 +203,14 @@
     var body = document.body.classList;
     body.toggle('chatlobby', m === 'lobby');
     body.toggle('chatcolumn', m === 'column');
-    /* the Chat button's count lives in the room bar, which friends.js draws from unread() */
+    /* the room bar holds an empty button; its label and count are written here so they change without redrawing the bar */
     var button = app.querySelector('[data-do="chat"]');
-    if (button) button.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (button) {
+      button.setAttribute('aria-expanded', open ? 'true' : 'false');
+      button.setAttribute('aria-label', 'Chat' + (unread ? ', ' + unread + ' unread' : ''));
+      var html = ICON + ' Chat' + (unread ? ' <b class="unread">' + unread + '</b>' : '');
+      if (button.getAttribute('data-html') !== html) { button.innerHTML = html; button.setAttribute('data-html', html); }
+    }
   }
 
   /* The tap that opens the sheet focuses the box inside the same event, which is what makes iOS show its keyboard. */
@@ -251,7 +257,6 @@
   }
 
   PC.chat = {
-    begin: begin, end: end, receive: receive, bubbleOf: bubbleOf, sync: sync, toggle: toggle,
-    unread: function () { return unread; }, isOpen: function () { return open; },
+    begin: begin, end: end, receive: receive, bubbleOf: bubbleOf, sync: sync, toggle: toggle
   };
 })(window.PC = window.PC || {});

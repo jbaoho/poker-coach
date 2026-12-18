@@ -158,7 +158,7 @@
 
   function show() { if (kit.screen() === 'room') redraw(); }
 
-  /* A typing signal or a bubble running out changes only the seats' bubbles and the chat box. */
+  /* A typing signal, a message or a bubble running out changes only the seats' bubbles, the chat box and the Chat button. */
   function showBubbles() {
     if (kit.screen() !== 'room' || !at) return;
     if (at.table && at.table.started) {
@@ -172,8 +172,7 @@
     if (m.t === 'typing' || m.t === 'chat' || m.t === 'closed' || m.code === 'slow-down' || m.code === 'no-chat') {
       if (PC.chat.receive(m)) return;
     }
-    if (m.t === 'typing') return showBubbles();
-    if (m.t === 'chat') return show();
+    if (m.t === 'typing' || m.t === 'chat') return showBubbles();
     if (m.t === 'table') seeTable(room, m);
     else if (m.t === 'check') {
       var record = room.hand && room.hand.no === m.hand ? room.hand : room.last;
@@ -365,10 +364,8 @@
     var show = set.hints && !coachShown ? '<button class="btn ghost small showcoach" data-do="coachview">Show coach</button>' : '';
     var m = room.table, bell = !set.clock && A.available && m.you.seat >= 0
       ? '<button class="btn ghost small alerts" data-do="alerts" aria-pressed="' + !!m.you.alerts + '"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M12 3a6 6 0 0 0-6 6v4l-2 3h16l-2-3V9a6 6 0 0 0-6-6zm-2 15a2 2 0 0 0 4 0z" fill="currentColor"/></svg> Alerts ' + (m.you.alerts ? 'on' : 'off') + '</button>' : '';
-    var unread = PC.chat.unread();
-    var chat = '<button class="btn ghost small chatbtn" data-do="chat" aria-expanded="' + PC.chat.isOpen() + '" aria-label="Chat' + (unread ? ', ' + unread + ' unread' : '') + '">' +
-      '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M4 4h16a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H9l-5 4V5a1 1 0 0 1 1-1z" fill="currentColor"/></svg> Chat' +
-      (unread ? ' <b class="unread">' + unread + '</b>' : '') + '</button>';
+    /* chat.js fills the button in (its label and unread count) after every draw, so a message never needs the bar redrawn */
+    var chat = '<button class="btn ghost small chatbtn" data-do="chat"></button>';
     return '<div class="bar"><button class="btn ghost small" data-do="leave">Leave room</button><span class="mute blinds">Blinds <span class="num">' + money(set.smallBlind) + ' / ' + money(set.bigBlind) + '</span></span>' +
       '<span class="barend">' + show + bell + chat + '<button class="btn ghost small" data-do="roominfo">Room <span class="num">' + room.link.code + '</span></button></span></div>';
   }

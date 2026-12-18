@@ -78,8 +78,9 @@ connection, never what came before. While someone types, a thinking bubble with 
 chibi for everyone else, and a sent message shows over their seat for 5 seconds. Typing is passed on and
 never kept. The room server keeps the last 50 messages, under their own storage key apart from the table,
 until the room closes. A chat message never sends a notification. The box is `js/chat.js`, in its own
-`<section id="chat">` beside `#app`: the table redraws everything inside `#app` on every message, which
-would empty a box there and drop an iPhone's keyboard. On a phone it opens from a Chat button in the room
+`<section id="chat">` beside `#app`: the table redraws everything inside `#app` on every table message, which
+would empty a box there and drop an iPhone's keyboard. Chat signals and messages repaint only the felt, the
+Chat button and the box, so the bet buttons and slider stay put during your turn. On a phone it opens from a Chat button in the room
 bar, above the bet buttons; on a wide screen with the coach shown it sits under the coach, and in the lobby
 it is always open.
 
