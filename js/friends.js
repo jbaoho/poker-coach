@@ -137,7 +137,7 @@
     /* chat is wired here so a message from before the table appears is still kept */
     PC.chat.begin({
       send: function (m) { return at === room && link.send(m); },
-      redraw: function () { if (at === room) show(); },
+      redraw: function () { if (at === room) showBubbles(); },
       me: function () { return { seat: room.table ? room.table.you.seat : -1, name: myName() || 'Player' }; }
     });
     joinError = '';
@@ -158,11 +158,22 @@
 
   function show() { if (kit.screen() === 'room') redraw(); }
 
+  /* A typing signal or a bubble running out changes only the seats' bubbles and the chat box. */
+  function showBubbles() {
+    if (kit.screen() !== 'room' || !at) return;
+    if (at.table && at.table.started) {
+      kit.setView(view(at));
+      if (!kit.paintFelt()) return redraw();
+    }
+    PC.chat.sync();
+  }
+
   function receive(room, m) {
     if (m.t === 'typing' || m.t === 'chat' || m.t === 'closed' || m.code === 'slow-down' || m.code === 'no-chat') {
       if (PC.chat.receive(m)) return;
     }
-    if (m.t === 'typing' || m.t === 'chat') return show();
+    if (m.t === 'typing') return showBubbles();
+    if (m.t === 'chat') return show();
     if (m.t === 'table') seeTable(room, m);
     else if (m.t === 'check') {
       var record = room.hand && room.hand.no === m.hand ? room.hand : room.last;

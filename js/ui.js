@@ -714,6 +714,21 @@
     el.classList.add('fly');
   }
 
+  /* Draws the felt alone, for what changes only on the felt (a bubble over a seat): the bet buttons, the slider
+     and the coach stay as they are, so a friend's typing never cuts off a drag or a tap. False when there is no felt to draw into. */
+  function paintFelt() {
+    var scroll = app.querySelector('.scroll');
+    if (screen !== 'room' || !scroll || !view || !view.room) return false;
+    var top = scroll.scrollTop;
+    bubblesNow = {};
+    scroll.innerHTML = feltHtml();
+    bubblesSeen = bubblesNow;
+    layoutSeats();
+    dealCards();
+    scroll.scrollTop = top;
+    return true;
+  }
+
   var lastCoach = '';
   /* the chat box lives beside #app, so it follows the screen after each draw */
   function render() {
@@ -912,7 +927,7 @@
     session: function () { return session; },
     /* what friends.js draws its screens with */
     kit: {
-      screens: screens, handlers: handlers, render: render, go: go, showPop: showPop, closePop: closePop,
+      screens: screens, handlers: handlers, render: render, paintFelt: paintFelt, go: go, showPop: showPop, closePop: closePop,
       screen: function () { return screen; }, setView: function (v) { view = v; }, settings: function () { return settings; },
       esc: esc, money: money, cardHtml: cardHtml, teach: teach, feltHtml: feltHtml, betBar: betBar, playToTop: playToTop,
       me: me, countOdds: countOdds, oddsReview: oddsReview, verdicts: ON_STREET
